@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.9.1 - 2026-12-29
+
+Packaging fixes. No API or behaviour changes.
+
+- **`pytest-uia[ocr]` installs on Python 3.15.** The extra capped the pywinrt
+  packages below 4, and only 4.x has wheels for 3.15. It now accepts 3.2.1 and
+  4.x. Python 3.10 stays on 3.2.1, because 4.x needs 3.11 or later.
+- **Minimum versions that work.** `uiautomation` is now `>=2.0.13`: older
+  releases have no `Rect.isempty`, so every mouse fallback and
+  `scroll_into_view()` raised `AttributeError`. `comtypes` is now `>=1.4.8`,
+  because 1.4.6 and older can't be imported on Python 3.13 and later. The
+  pywinrt minimum is now 3.2.1, because the OCR adapter fails to import on
+  3.2.0.
+- **Python 3.15 in CI**, on Ubuntu and Windows, with `[ocr]` on Windows.
+- **Docs:** the README and ROADMAP no longer call Tk 9.1 a beta. Tk 9.1.0 came
+  out on 29 September 2026.
+
 ## 0.9.0 - 2026-12-29
 
 Hardening fixes across element reads, keyboard typing, Windows process teardown,
