@@ -47,3 +47,24 @@ def test_an_installed_pytest_sees_the_uia_plugin_and_its_gui_fixture(
     assert re.search(r"^gui\b", offered.stdout, re.MULTILINE), (
         f"the gui fixture is not offered to plugin users:\n{offered.stdout}"
     )
+
+
+def test_plugin_registers_uia_cli_options() -> None:
+    from pytest_uia import hooks
+
+    recorded: dict[str, dict[str, object]] = {}
+
+    class FakeGroup:
+        def addoption(self, name: str, **kwargs: object) -> None:
+            recorded[name] = kwargs
+
+    class FakeParser:
+        def getgroup(self, _name: str, _description: str = "") -> FakeGroup:
+            return FakeGroup()
+
+    hooks.pytest_addoption(FakeParser())  # type: ignore[arg-type]
+
+    assert "--uia-timeout" in recorded
+    assert "--uia-trust-invoke" in recorded
+    assert recorded["--uia-trust-invoke"]["choices"] == ("auto", "always", "never")
+    assert recorded["--uia-trust-invoke"]["default"] == "auto"

@@ -20,27 +20,28 @@ def test_the_package_exports_the_types_a_user_writes_a_conftest_against() -> Non
     assert {
         "App",
         "Dialog",
-        "UIElement",
-        "GuiSession",
         "DialogNotFound",
         "DialogStillOpen",
+        "Dump",
+        "DumpLimits",
         "ElementNotFound",
+        "GuiSession",
         "InputRefused",
         "LaunchFailed",
         "ProcessStillRunning",
+        "Query",
+        "Role",
+        "StillOffscreen",
         "TextNeverSettled",
-        # A dump is a value object a test may annotate, tune and assert on, so
-        # all four names it takes or hands back belong on the surface: without
-        # `DumpLimits` the truncation notice names a call nobody can write, and
-        # without `WalkEnded` the `ended` it carries cannot be compared to
-        # anything.
-        "Dump",
-        "DumpLimits",
         "TreeNode",
+        "UIElement",
         "WalkEnded",
-    } <= exported, (
-        f"the public surface hides names a user has to import anyway: {exported}"
-    )
+        "WindowNotFound",
+        "__version__",
+        "by_id",
+        "containing",
+        "matching",
+    } == exported, f"the public surface drifted from what is tested: {exported}"
     assert all(hasattr(pytest_uia, name) for name in exported), (
         "a name in __all__ that is not actually bound breaks `from pytest_uia import *`"
     )

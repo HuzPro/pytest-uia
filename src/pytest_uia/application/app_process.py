@@ -8,6 +8,7 @@ stopped again.
 from __future__ import annotations
 
 import subprocess
+import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Protocol
@@ -51,6 +52,17 @@ def kill_process_tree(pid: int) -> None:
     )
 
 
+def _surviving_descendants_of(pid: int) -> frozenset[int]:
+    if sys.platform != "win32":
+        return frozenset()
+    from pytest_uia.adapters.process_tree import process_family
+
+    try:
+        return process_family(pid) - {pid}
+    except OSError:
+        return frozenset()
+
+
 class AppProcess:
     """A launched application, owned for exactly as long as a test needs it."""
 
@@ -59,9 +71,11 @@ class AppProcess:
         process: Process,
         *,
         force_kill_tree: Callable[[int], None] = kill_process_tree,
+        descendants_of: Callable[[int], frozenset[int]] = _surviving_descendants_of,
     ) -> None:
         self._process = process
         self._force_kill_tree = force_kill_tree
+        self._descendants_of = descendants_of
 
     @classmethod
     def launch(cls, command: Sequence[str], *, cwd: Path | None = None) -> AppProcess:
@@ -93,18 +107,32 @@ class AppProcess:
         returning quietly would leave a surviving app on the next test's
         screen with no record of which run left it there.
         """
-        for request_exit in self._escalating_exit_requests():
+        descendants = self._descendants_of(self.pid)
+        if not self.is_running():
+            self._kill_descendants(descendants)
+            return
+        for kills_whole_tree, request_exit in self._escalating_exit_requests():
             request_exit()
             if self.wait_for_exit(grace_seconds):
+                surviving = (
+                    self._descendants_of(self.pid)
+                    if kills_whole_tree
+                    else descendants | self._descendants_of(self.pid)
+                )
+                self._kill_descendants(surviving)
                 return
         raise ProcessStillRunning(
             f"pid {self.pid} survived terminate, kill and a forced kill of its "
             f"whole tree, and is still running"
         )
 
-    def _escalating_exit_requests(self) -> tuple[Callable[[], None], ...]:
+    def _kill_descendants(self, pids: frozenset[int]) -> None:
+        for child_pid in sorted(pids):
+            self._force_kill_tree(child_pid)
+
+    def _escalating_exit_requests(self) -> tuple[tuple[bool, Callable[[], None]], ...]:
         return (
-            self._process.terminate,
-            self._process.kill,
-            lambda: self._force_kill_tree(self.pid),
+            (False, self._process.terminate),
+            (False, self._process.kill),
+            (True, lambda: self._force_kill_tree(self.pid)),
         )

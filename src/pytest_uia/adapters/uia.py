@@ -17,7 +17,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from importlib.util import find_spec
-from typing import Protocol
+from typing import Any, Protocol, cast
 
 import uiautomation as auto
 from comtypes import COMError
@@ -32,7 +32,7 @@ from pytest_uia.domain.errors import (
     WindowNotFound,
 )
 from pytest_uia.domain.locator import Locator, LocatorChain
-from pytest_uia.domain.name_match import ById, NameMatch
+from pytest_uia.domain.name_match import ById, Exactly, NameMatch
 from pytest_uia.domain.query import Query, Role
 from pytest_uia.domain.tree import (
     DEFAULT_LIMITS,
@@ -96,6 +96,17 @@ _ROLE_FOR_CONTROL_TYPE = {
     control_type: role for role, control_type in _CONTROL_TYPE_FOR_ROLE.items()
 }
 
+_VALUE_BEARING_CONTROL_TYPES = frozenset(
+    {
+        auto.ControlType.EditControl,
+        auto.ControlType.ProgressBarControl,
+        auto.ControlType.SpinnerControl,
+        auto.ControlType.ComboBoxControl,
+    }
+)
+
+_SEND_KEYS_ESCAPES = str.maketrans({"{": "{{}", "}": "{}}"})
+
 
 @contextmanager
 def reporting_a_dead_window_as(
@@ -121,7 +132,8 @@ def bring_to_the_front(window: auto.Control) -> None:
     photographs whatever is covering the window. `InputRefused` so the driver
     retries a foreground race inside the implicit wait.
     """
-    if window.SetActive():
+    set_active = getattr(window, "SetActive", None)
+    if callable(set_active) and set_active():
         return
     # A dead window answers False here too. Reading the caption separates the
     # two: a dead provider raises, and `reporting_a_dead_window_as` translates.
@@ -147,6 +159,15 @@ def _the_window_is_gone(window: auto.Control) -> str:
     return f"the window{which} is gone: the application behind it has exited"
 
 
+def _typed_control_from(search: auto.Control, missing: Exception) -> auto.Control:
+    # A search hands back a bare Control wrapper; asking the element what it
+    # is restores the real class, and with it SetActive.
+    control = auto.Control.CreateControlFromElement(search.Element)
+    if control is None:
+        raise missing
+    return control
+
+
 def resolve_main_window(pid: int) -> auto.Control:
     """Find the one visible top-level window a launched application owns.
 
@@ -162,23 +183,26 @@ def resolve_main_window(pid: int) -> auto.Control:
     polled while an application starts and the child does not exist yet on the
     first look.
     """
+    missing = WindowNotFound(f"no visible top-level window for pid {pid}")
     search = auto.Control(
         searchDepth=_TOP_LEVEL_WINDOWS,
-        Compare=_owned_and_on_screen(process_family(pid)),
+        Compare=cast(Any, _owned_and_on_screen(process_family(pid))),
     )
     if not search.Exists(maxSearchSeconds=_LOOK_ONCE):
-        raise WindowNotFound(f"no visible top-level window for pid {pid}")
-    # A search hands back a bare Control wrapper; asking the element what it
-    # is restores the real class, and with it SetActive.
-    return auto.Control.CreateControlFromElement(search.Element)
+        raise missing
+    return _typed_control_from(search, missing)
 
 
 def resolve_window_titled(title: str) -> auto.Control:
     """Find a visible top-level window by the caption on its title bar."""
-    search = auto.Control(searchDepth=_TOP_LEVEL_WINDOWS, Name=title)
+    missing = WindowNotFound(f"no visible top-level window titled {title!r}")
+    search = auto.Control(
+        searchDepth=_TOP_LEVEL_WINDOWS,
+        Compare=cast(Any, _titled_and_on_screen(title)),
+    )
     if not search.Exists(maxSearchSeconds=_LOOK_ONCE):
-        raise WindowNotFound(f"no visible top-level window titled {title!r}")
-    return auto.Control.CreateControlFromElement(search.Element)
+        raise missing
+    return _typed_control_from(search, missing)
 
 
 def the_desktop() -> auto.Control:
@@ -194,11 +218,16 @@ def visible_top_level_titles(desktop: auto.Control) -> tuple[str, ...]:
     (named, and not offscreen) and one level deep, so that every line of it is
     a caption `--title` would have matched.
     """
-    return tuple(
-        control.Name
-        for control, _depth in auto.WalkControl(desktop, maxDepth=_TOP_LEVEL_WINDOWS)
-        if control.Name and not control.IsOffscreen
-    )
+    titles: list[str] = []
+    for control, _depth in auto.WalkControl(desktop, maxDepth=_TOP_LEVEL_WINDOWS):
+        try:
+            name = control.Name
+            offscreen = control.IsOffscreen
+        except COMError:
+            continue
+        if name and not offscreen:
+            titles.append(name)
+    return tuple(titles)
 
 
 def resolve_dialog_titled(window: auto.Control, title: str) -> auto.Control:
@@ -212,14 +241,20 @@ def resolve_dialog_titled(window: auto.Control, title: str) -> auto.Control:
         search = auto.Control(
             searchFromControl=window,
             ControlType=auto.ControlType.WindowControl,
-            Name=title,
+            Compare=cast(Any, _named_as(Exactly(title))),
         )
         if not search.Exists(maxSearchSeconds=_LOOK_ONCE):
             raise DialogNotFound(
                 f"no window titled {title!r} inside {window.Name!r} "
                 f"(pid {window.ProcessId})"
             )
-        return auto.Control.CreateControlFromElement(search.Element)
+        return _typed_control_from(
+            search,
+            DialogNotFound(
+                f"no window titled {title!r} inside {window.Name!r} "
+                f"(pid {window.ProcessId})"
+            ),
+        )
 
 
 def close_window(window: auto.Control) -> None:
@@ -229,50 +264,6 @@ def close_window(window: auto.Control) -> None:
     normally runs on the way out, instead of being shot in the head.
     """
     window.GetPattern(auto.PatternId.WindowPattern).Close()
-
-
-class UiaLocator:
-    """Adapter presenting the accessibility tree as the domain's Locator.
-
-    `root` narrows the search to one control's subtree; the window stays what
-    it is either way, because the window is what comes forward for a click and
-    what a dead provider is reported against.
-    """
-
-    def __init__(
-        self,
-        window: auto.Control,
-        *,
-        pointer: PointerInput = WINDOWS_POINTER,
-        root: auto.Control | None = None,
-    ) -> None:
-        self._window = window
-        self._root = window if root is None else root
-        # Passed through rather than left to the element's own default, exactly
-        # as OcrLocator does: it is the only way a spec can watch whether the
-        # mouse was reached for at all.
-        self._pointer = pointer
-
-    def find(self, query: Query) -> UiaElement:
-        with reporting_a_dead_window_as(ElementNotFound, self._window):
-            control = auto.Control(
-                searchFromControl=self._root,
-                ControlType=_CONTROL_TYPE_FOR_ROLE[query.role],
-                Compare=_named_as(query.name),
-            )
-            if not control.Exists(maxSearchSeconds=_LOOK_ONCE):
-                raise ElementNotFound(self._nothing_matched())
-            return UiaElement(control, self._window, pointer=self._pointer)
-
-    def _nothing_matched(self) -> str:
-        # LocatorChain prefixes this with the locator's own class name, so it
-        # has to read as a reason, not as a repetition of the query.
-        if self._root is not self._window:
-            return f"no match inside {self._root.Name!r}"
-        return (
-            f"no match under window {self._window.Name!r} "
-            f"(pid {self._window.ProcessId})"
-        )
 
 
 class ProviderTrust(Protocol):
@@ -294,8 +285,87 @@ class RealProvidersOnly:
         return _the_framework_behind(control) in _FRAMEWORKS_THAT_ANSWER_FOR_THEMSELVES
 
 
+class AlwaysTrustProviders:
+    """Trust every provider's action patterns without checking proxy or framework."""
+
+    def acts_for_real(self, control: object) -> bool:
+        return True
+
+
+class NeverTrustProviders:
+    """Never trust provider action patterns; always use mouse and keyboard."""
+
+    def acts_for_real(self, control: object) -> bool:
+        return False
+
+
 TRUSTED_PROVIDERS: ProviderTrust = RealProvidersOnly()
 """The rule every element applies unless a spec hands it a double instead."""
+
+_TRUST_MODES: dict[str, ProviderTrust] = {
+    "auto": TRUSTED_PROVIDERS,
+    "always": AlwaysTrustProviders(),
+    "never": NeverTrustProviders(),
+}
+
+
+def provider_trust_for(mode: str) -> ProviderTrust:
+    """Resolve a `--uia-trust-invoke` mode ('auto', 'always', 'never')."""
+    try:
+        return _TRUST_MODES[mode]
+    except KeyError as unknown:
+        allowed = ", ".join(_TRUST_MODES)
+        raise ValueError(
+            f"unknown trust_invoke mode {mode!r}; expected one of: {allowed}"
+        ) from unknown
+
+
+class UiaLocator:
+    """Adapter presenting the accessibility tree as the domain's Locator.
+
+    `root` narrows the search to one control's subtree; the window stays what
+    it is either way, because the window is what comes forward for a click and
+    what a dead provider is reported against.
+    """
+
+    def __init__(
+        self,
+        window: auto.Control,
+        *,
+        pointer: PointerInput = WINDOWS_POINTER,
+        root: auto.Control | None = None,
+        trust: ProviderTrust = TRUSTED_PROVIDERS,
+    ) -> None:
+        self._window = window
+        self._root = window if root is None else root
+        # Passed through rather than left to the element's own default, exactly
+        # as OcrLocator does: it is the only way a spec can watch whether the
+        # mouse was reached for at all.
+        self._pointer = pointer
+        self._trust = trust
+
+    def find(self, query: Query) -> UiaElement:
+        with reporting_a_dead_window_as(ElementNotFound, self._window):
+            control = auto.Control(
+                searchFromControl=self._root,
+                ControlType=_CONTROL_TYPE_FOR_ROLE[query.role],
+                Compare=cast(Any, _named_as(query.name)),
+            )
+            if not control.Exists(maxSearchSeconds=_LOOK_ONCE):
+                raise ElementNotFound(self._nothing_matched())
+            return UiaElement(
+                control, self._window, pointer=self._pointer, trust=self._trust
+            )
+
+    def _nothing_matched(self) -> str:
+        # LocatorChain prefixes this with the locator's own class name, so it
+        # has to read as a reason, not as a repetition of the query.
+        if self._root is not self._window:
+            return f"no match inside {self._root.Name!r}"
+        return (
+            f"no match under window {self._window.Name!r} "
+            f"(pid {self._window.ProcessId})"
+        )
 
 
 class UiaElement:
@@ -326,6 +396,8 @@ class UiaElement:
         with reporting_a_dead_window_as(ElementNotFound, self._window):
             if self._set_through_the_value_pattern(text):
                 return
+            if not text:
+                return
             if self._trusts_its_provider():
                 self._type_into_the_control_the_tree_can_focus(text)
                 return
@@ -335,22 +407,25 @@ class UiaElement:
         # Ungated by provider trust: a reported property is the application's
         # own word; only actions through an untrusted proxy are guesses.
         with reporting_a_dead_window_as(ElementNotFound, self._window):
-            if self._holds_editable_text():
+            if self._reads_from_value_pattern():
                 return self._whatever_the_value_pattern_holds()
-            return self._control.Name
+            return str(self._control.Name)
 
     def is_checked(self) -> bool:
-        """Whether this control's TogglePattern currently reads as on.
+        """Whether this control's toggle or selection state currently reads as on.
 
         Ungated by provider trust, like `read_text`: a reported state is a
-        fact, an action is a guess. A control with no TogglePattern answers
+        fact, an action is a guess. A control with neither pattern answers
         False rather than raising.
         """
         with reporting_a_dead_window_as(ElementNotFound, self._window):
-            pattern = self._control.GetPattern(auto.PatternId.TogglePattern)
-            if pattern is None:
-                return False
-            return pattern.ToggleState == auto.ToggleState.On
+            toggle = self._control.GetPattern(auto.PatternId.TogglePattern)
+            if toggle is not None:
+                return bool(toggle.ToggleState == auto.ToggleState.On)
+            selection = self._control.GetPattern(auto.PatternId.SelectionItemPattern)
+            if selection is not None:
+                return bool(selection.IsSelected)
+            return False
 
     def is_visible(self) -> bool:
         # Being on-screen is not enough: a control can sit in the tree of a
@@ -367,41 +442,52 @@ class UiaElement:
         """
         with reporting_a_dead_window_as(ElementNotFound, self._window):
             pattern = self._control.GetPattern(auto.PatternId.ScrollItemPattern)
-            if pattern is not None:
-                _accepted(pattern.ScrollIntoView)
+            accepted = pattern is not None and _accepted(pattern.ScrollIntoView)
             if self.is_visible():
                 return
             raise StillOffscreen(
-                self._why_it_has_no_pixels(offered=pattern is not None)
+                self._why_it_has_no_pixels(
+                    offered=pattern is not None, accepted=accepted
+                )
             )
 
-    def _why_it_has_no_pixels(self, *, offered: bool) -> str:
-        if offered:
+    def _why_it_has_no_pixels(self, *, offered: bool, accepted: bool) -> str:
+        if not offered:
             return (
-                "the provider accepted ScrollIntoView and the element has no "
-                "pixels even so"
+                "the provider offers no ScrollItemPattern, and the element has "
+                "no pixels"
             )
-        return "the provider offers no ScrollItemPattern, and the element has no pixels"
+        if not accepted:
+            return "the provider refused ScrollIntoView, and the element has no pixels"
+        return (
+            "the provider accepted ScrollIntoView and the element has no pixels even so"
+        )
 
     def contents(self) -> UiaLocator:
         """The controls inside this one, searchable the way a window's are."""
-        return UiaLocator(self._window, pointer=self._pointer, root=self._control)
+        return UiaLocator(
+            self._window,
+            pointer=self._pointer,
+            root=self._control,
+            trust=self._trust,
+        )
 
-    def _holds_editable_text(self) -> bool:
-        # An edit control's Name is its label ("Title"); what the user typed
-        # lives in its value instead.
-        return self._control.ControlType == auto.ControlType.EditControl
+    def _reads_from_value_pattern(self) -> bool:
+        # Value-bearing controls carry their label in Name and their current
+        # reading in ValuePattern.
+        return self._control.ControlType in _VALUE_BEARING_CONTROL_TYPES
 
     def _whatever_the_value_pattern_holds(self) -> str:
         pattern = self._control.GetPattern(auto.PatternId.ValuePattern)
         if pattern is None:
             # GetPattern answers None rather than raising; without this branch
             # a provider with no ValuePattern surfaces a bare AttributeError.
-            return self._control.Name
+            return str(self._control.Name)
         # An empty value is an answer, and it is kept. An annotated Tk entry
         # nobody has typed into really is empty, and reporting its label's name
         # instead would be a confident account of text that is not there.
-        return pattern.Value
+        value = pattern.Value
+        return "" if value is None else str(value)
 
     def _invoked_through_the_pattern(self) -> bool:
         """Invoking needs no focus and steals none, so it is always tried first."""
@@ -437,13 +523,13 @@ class UiaElement:
         # Keystrokes land wherever the caret is, so the window has to be in
         # front first; SendKeys focuses the control itself.
         bring_to_the_front(self._window)
-        self._control.SendKeys(text, charMode=True)
+        self._control.SendKeys(_escaped_for_send_keys(text), charMode=True)
 
     def _type_where_clicking_puts_the_caret(self, text: str) -> None:
         # Win32 focus on a Tk child HWND is not Tk focus, so clicking is what
         # places the caret; OcrElement does the same for the same reason.
         self._click_with_the_mouse()
-        self._control.SendKeys(text, charMode=True)
+        self._control.SendKeys(_escaped_for_send_keys(text), charMode=True)
 
     def _click_with_the_mouse(self) -> None:
         # The pointer hits whatever is on top, so the window has to be in front
@@ -453,7 +539,15 @@ class UiaElement:
         # accessibility tree has run out of patterns this is as exposed to a
         # foreground thief as an OCR-located click, and has to say so.
         middle = self._control.BoundingRectangle
+        if middle.isempty():
+            raise StillOffscreen(
+                "the element has an empty bounding rectangle and cannot be clicked"
+            )
         self._pointer.click(middle.xcenter(), middle.ycenter())
+
+
+def _escaped_for_send_keys(text: str) -> str:
+    return text.translate(_SEND_KEYS_ESCAPES)
 
 
 def _how_the_provider_describes_itself(control: object) -> str:
@@ -476,20 +570,28 @@ def _accepted(request: Callable[[], object]) -> bool:
     return True
 
 
-def _named_as(match: NameMatch | ById) -> Callable[[auto.Control, int], bool]:
+def _named_as(match: str | NameMatch | ById) -> Callable[[auto.Control, int], bool]:
     # A UIA search keys on literal names only, so the matcher rides in on the
     # Compare callback, which `uiautomation` ANDs with the other properties.
     if isinstance(match, ById):
 
-        def accepts(control: auto.Control, _depth: int) -> bool:
-            return control.AutomationId == match.id
+        def matches_id(control: auto.Control, _depth: int) -> bool:
+            try:
+                return bool(control.AutomationId == match.id)
+            except COMError:
+                return False
 
-        return accepts
+        return matches_id
 
-    def accepts(control: auto.Control, _depth: int) -> bool:
-        return match.matches(control.Name)
+    matcher = Exactly(match) if isinstance(match, str) else match
 
-    return accepts
+    def matches_name(control: auto.Control, _depth: int) -> bool:
+        try:
+            return matcher.matches(control.Name)
+        except COMError:
+            return False
+
+    return matches_name
 
 
 def _owned_and_on_screen(
@@ -498,17 +600,44 @@ def _owned_and_on_screen(
     # UIA searches have no ProcessId key, so pid scoping has to ride in on the
     # Compare callback.
     def matches(control: auto.Control, _depth: int) -> bool:
-        return control.ProcessId in family and not control.IsOffscreen
+        try:
+            return bool(control.ProcessId in family and not control.IsOffscreen)
+        except COMError:
+            return False
 
     return matches
 
 
-def _locators_for(window: auto.Control) -> list[Locator]:
+def _titled_and_on_screen(title: str) -> Callable[[auto.Control, int], bool]:
+    def matches(control: auto.Control, _depth: int) -> bool:
+        try:
+            return bool(control.Name == title and not control.IsOffscreen)
+        except COMError:
+            return False
+
+    return matches
+
+
+def _is_window_with_runtime_id(
+    control: auto.Control, runtime_id: tuple[int, ...]
+) -> bool:
+    try:
+        if control.ControlType != auto.ControlType.WindowControl:
+            return False
+        raw = control.GetRuntimeId()
+        return bool(raw) and tuple(raw) == runtime_id
+    except COMError:
+        return False
+
+
+def _locators_for(
+    window: auto.Control, *, trust: ProviderTrust = TRUSTED_PROVIDERS
+) -> list[Locator]:
     """The accessibility tree first, always; pixels only if nothing answered.
 
     OCR joins the chain only when the `ocr` extra is installed.
     """
-    locators: list[Locator] = [UiaLocator(window)]
+    locators: list[Locator] = [UiaLocator(window, trust=trust)]
     if _windows_ocr_is_installed():
         # Imported here rather than at module scope: this module has to import
         # on machines where the `ocr` extra was never installed.
@@ -599,10 +728,16 @@ class UiaWindow:
     the window actually is.
     """
 
-    def __init__(self, control: auto.Control) -> None:
+    def __init__(
+        self,
+        control: auto.Control,
+        *,
+        trust: ProviderTrust = TRUSTED_PROVIDERS,
+    ) -> None:
         self._control = control
+        self._trust = trust
         # The single place the locator strategy is decided.
-        self._contents = LocatorChain(_locators_for(control))
+        self._contents = LocatorChain(_locators_for(control, trust=trust))
 
     @property
     def title(self) -> str:
@@ -615,13 +750,19 @@ class UiaWindow:
             return self._control.ProcessId
 
     @property
+    def runtime_id(self) -> tuple[int, ...]:
+        with reporting_a_dead_window_as(WindowNotFound, self._control):
+            raw = self._control.GetRuntimeId()
+            return tuple(raw) if raw else ()
+
+    @property
     def contents(self) -> LocatorChain:
         return self._contents
 
     def walk(self, limits: DumpLimits = DEFAULT_LIMITS) -> Walk:
         """Every control under this window, as far as the limits allow."""
         with reporting_a_dead_window_as(WindowNotFound, self._control):
-            return _the_controls_under(self._control, limits)
+            return _the_controls_under(self._control, limits, trust=self._trust)
 
     def dialog_titled(self, title: str) -> UiaWindow:
         """A window inside this one, searched exactly as this one is searched.
@@ -630,7 +771,22 @@ class UiaWindow:
         chain it builds starts at the dialog's own control, so a query answered
         through it cannot reach the window underneath.
         """
-        return UiaWindow(resolve_dialog_titled(self._control, title))
+        return UiaWindow(resolve_dialog_titled(self._control, title), trust=self._trust)
+
+    def has_window(self, runtime_id: tuple[int, ...]) -> bool:
+        """Whether a child window carrying this UIA runtime id is still open."""
+        if not runtime_id:
+            return False
+        try:
+            with reporting_a_dead_window_as(WindowNotFound, self._control):
+                for control, _depth in auto.WalkControl(
+                    self._control, includeTop=False
+                ):
+                    if _is_window_with_runtime_id(control, runtime_id):
+                        return True
+                return False
+        except WindowNotFound:
+            return False
 
     def close(self) -> None:
         with reporting_a_dead_window_as(WindowNotFound, self._control):
@@ -640,8 +796,11 @@ class UiaWindow:
 class UiaDesktop:
     """Adapter presenting the Windows desktop as the session's window source."""
 
+    def __init__(self, *, trust: ProviderTrust = TRUSTED_PROVIDERS) -> None:
+        self._trust = trust
+
     def window_of_process(self, pid: int) -> UiaWindow:
-        return UiaWindow(resolve_main_window(pid))
+        return UiaWindow(resolve_main_window(pid), trust=self._trust)
 
     def window_titled(self, title: str) -> UiaWindow:
-        return UiaWindow(resolve_window_titled(title))
+        return UiaWindow(resolve_window_titled(title), trust=self._trust)

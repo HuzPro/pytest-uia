@@ -76,8 +76,8 @@ def test_the_command_line_prints_the_captions_on_screen_when_no_window_matches_t
     code = run(Request(title="Notepad"), screen)
 
     # Then it says so and lists what is there. Captions are matched exactly, so
-    # the overwhelmingly likely cause of a miss is a title that is nearly right
-    # , and "no such window" alone leaves the reader with nothing to correct
+    # the overwhelmingly likely cause of a miss is a title that is nearly
+    # right, and "no such window" alone leaves the reader with nothing to correct
     reported = capsys.readouterr().out
     assert "no visible top-level window titled 'Notepad'" in reported, (
         f"the caption that missed has to be quoted back: {reported}"
@@ -174,3 +174,36 @@ def test_the_command_line_can_ask_for_the_window_chrome_the_dump_folds_away(
     assert "folded" not in printed, (
         f"nothing is folded here, so nothing may claim to be: {printed}"
     )
+
+
+class AppThatDisappearsBeforeDump:
+    """Test double: a window that closes between attach() and dump()."""
+
+    def dump(self, *, limits: DumpLimits) -> Dump:
+        raise WindowNotFound("the window is gone: the application behind it has exited")
+
+
+class ScreenWhoseWindowClosesMidRun:
+    """Test double: attach succeeds, dump raises WindowNotFound."""
+
+    def __init__(self, *captions: str) -> None:
+        self._captions = captions
+
+    def attach(self, title: str, timeout: float) -> AppThatDisappearsBeforeDump:
+        return AppThatDisappearsBeforeDump()
+
+    def captions(self) -> tuple[str, ...]:
+        return self._captions
+
+
+def test_the_command_line_handles_a_window_closing_between_attach_and_dump(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    screen = ScreenWhoseWindowClosesMidRun("Untitled - Notepad")
+
+    code = run(Request(title=A_WINDOW_ON_SCREEN), screen)
+
+    reported = capsys.readouterr().out
+    assert code == 1
+    assert A_WINDOW_ON_SCREEN in reported
+    assert "'Untitled - Notepad'" in reported

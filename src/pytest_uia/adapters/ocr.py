@@ -39,6 +39,7 @@ from pytest_uia.domain.text_match import Box, Word, find_phrase
 # LocatorChain prefixes these with the locator's class name, so each has to
 # read as a bare reason rather than as a repetition of the query.
 _NOT_VISIBLE = "phrase not visible"
+_NO_PIXELS = "window has no on-screen pixels"
 _NO_PATTERNS_IN_PAINT = "the pixel link matches painted words, not patterns"
 _NO_IDS_IN_PAINT = "the pixel link matches painted words, not automation ids"
 _NOTHING_INSIDE_PAINT = "words read off the screen have no inside to search"
@@ -120,6 +121,8 @@ class OcrLocator:
         # the whole point of this locator being last is that it reports a miss.
         with reporting_a_dead_window_as(ElementNotFound, self._window):
             region = self._region_of_the_window_in_front()
+            if region.width <= 0 or region.height <= 0:
+                raise ElementNotFound(_NO_PIXELS)
             words = self._reader.recognize(self._capture.grab(region))
         box = find_phrase(words, phrase)
         if box is None:
@@ -139,9 +142,11 @@ class OcrLocator:
         return _region_of(self._window)
 
 
-def _the_phrase_meant_by(match: NameMatch | ById) -> str:
+def _the_phrase_meant_by(match: str | NameMatch | ById) -> str:
     # Pixels hold words: an exact name and a fragment both mean "these words
     # are painted somewhere", which is what `find_phrase` looks for.
+    if isinstance(match, str):
+        return match
     if isinstance(match, Exactly):
         return match.text
     if isinstance(match, Containing):
@@ -205,6 +210,9 @@ class OcrElement:
 
     def read_text(self) -> str:
         return self._phrase
+
+    def is_checked(self) -> bool:
+        return False
 
     def is_visible(self) -> bool:
         # Unconditionally true, and honestly so: being painted on the screen is

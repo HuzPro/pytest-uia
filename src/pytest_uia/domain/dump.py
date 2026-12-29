@@ -7,6 +7,7 @@ sees is decided here, and nothing here has ever heard of Windows.
 
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -27,9 +28,11 @@ _ROOT_DEPTH = 0
 _ONE = 1
 _NONE_AT_ALL = 0
 _THE_APP = "app"
+_THE_DIALOG = "dialog"
 _A_WINDOW = "WindowControl"
 _A_TITLE_BAR = "TitleBarControl"
 _NO_DIALOG = ""
+_EMPTY_DUMP = "<empty>"
 _A_LEVEL = "  "
 _A_GAP = "  "
 _THE_WIDEST_COLUMN_WORTH_HAVING = 52
@@ -151,15 +154,10 @@ class _Reading:
     # the title bar itself, the names of the ones folded underneath it.
     is_window_chrome: bool
     folds: tuple[str, ...]
-    # Every child window it sits in, outermost first. The last of them decides
-    # whether a reader is handed `app.button(...)` or
-    # `app.dialog("Settings").button(...)`; the whole list decides which other
+    # Every child window it sits in, outermost first. Decides both the nested
+    # dialog chain (`app.dialog("A").dialog("B").button("OK")`) and which other
     # controls a scoped query would also reach.
     enclosed_by: tuple[str, ...]
-
-    @property
-    def inside_the_dialog(self) -> str:
-        return self.enclosed_by[-1] if self.enclosed_by else _NO_DIALOG
 
 
 @dataclass(frozen=True)
@@ -169,11 +167,9 @@ class Dump:
     nodes: tuple[TreeNode, ...]
     ended: WalkEnded = WalkEnded.FINISHED
     limits: DumpLimits = DEFAULT_LIMITS
-    # The caption of the child window this dump was taken *through*, if any.
-    # A reader who ran `dialog.dump()` is holding a Dialog, and an unscoped
-    # `app.textbox(...)` would teach them the idiom that breaks the moment the
-    # next wizard step reuses the caption.
-    inside_the_dialog: str = _NO_DIALOG
+    # The caption(s) of the child window chain this dump was taken *through*,
+    # if any. Accepts a single caption or a nested tuple of captions.
+    inside_the_dialog: str | tuple[str, ...] = _NO_DIALOG
 
     def __str__(self) -> str:
         return "\n".join(_the_page_of(self, _FOLDING_THE_CHROME))
@@ -202,7 +198,9 @@ class Dump:
         return "\n".join(_the_page_of(self, _SHOWING_EVERY_CONTROL))
 
 
-def dump_of(walk: Walk, *, inside_the_dialog: str = _NO_DIALOG) -> Dump:
+def dump_of(
+    walk: Walk, *, inside_the_dialog: str | tuple[str, ...] = _NO_DIALOG
+) -> Dump:
     """Read a walk as a tree a person can act on."""
     return Dump(
         nodes=walk.nodes,
@@ -210,6 +208,16 @@ def dump_of(walk: Walk, *, inside_the_dialog: str = _NO_DIALOG) -> Dump:
         limits=walk.limits,
         inside_the_dialog=inside_the_dialog,
     )
+
+
+def _dialog_path(inside_the_dialog: str | tuple[str, ...]) -> tuple[str, ...]:
+    if isinstance(inside_the_dialog, str):
+        return (inside_the_dialog,) if inside_the_dialog else ()
+    return tuple(caption for caption in inside_the_dialog if caption)
+
+
+def _dump_receiver(dump: Dump) -> str:
+    return _THE_DIALOG if _dialog_path(dump.inside_the_dialog) else _THE_APP
 
 
 def _the_page_of(dump: Dump, folding: _Folding) -> list[str]:
@@ -241,7 +249,7 @@ def _whether_a_limit_bit(dump: Dump) -> list[str]:
 def _the_node_cap_bit(dump: Dump) -> str:
     return (
         f"stopped after {_however_many(len(dump.nodes))} and there are more: "
-        f"raise it with app.dump(limits=DumpLimits("
+        f"raise it with {_dump_receiver(dump)}.dump(limits=DumpLimits("
         f"max_nodes={dump.limits.max_nodes * _A_LOT_MORE}))."
     )
 
@@ -253,7 +261,8 @@ def _the_time_ran_out(dump: Dump) -> str:
         f"stopped after {dump.limits.budget}s and "
         f"{_however_many(len(dump.nodes))}: this window's provider is answering "
         f"slowly, so the rest of its tree is not in this dump. Raise it with "
-        f"app.dump(limits=DumpLimits(budget={dump.limits.budget * _A_LOT_LONGER}))."
+        f"{_dump_receiver(dump)}.dump(limits=DumpLimits("
+        f"budget={dump.limits.budget * _A_LOT_LONGER}))."
     )
 
 
@@ -329,14 +338,21 @@ def _the_header_over(readings: Sequence[_Reading], answering: Sequence[int]) -> 
     not add up would mean the dump had walked something it never reported,
     which is the one failure this feature cannot afford.
     """
+    if not readings:
+        return (
+            f"{_EMPTY_DUMP} -- 0 controls: "
+            "0 addressable, 0 ambiguous, 0 unreachable, 0 chrome"
+        )
     chrome = sum(1 for reading in readings if reading.is_window_chrome)
     kinds = Counter(
         _a_tail_for(reading, how_many).kind
         for reading, how_many in zip(readings, answering)
         if not reading.is_window_chrome
     )
+    root = readings[0].node
+    label = repr(root.name) if root.readable else _UNREADABLE
     return (
-        f"{readings[0].node.name!r} -- {_however_many(len(readings))}: "
+        f"{label} -- {_however_many(len(readings))}: "
         f"{kinds[_Kind.ADDRESSABLE]} addressable, "
         f"{kinds[_Kind.AMBIGUOUS]} ambiguous, "
         f"{kinds[_Kind.UNREACHABLE]} unreachable, "
@@ -434,10 +450,14 @@ def _where_the_tails_start(heads: Sequence[str]) -> int:
     off the terminal. Over-long heads keep their whole name and take the gap
     alone: a name cut to fit the layout is a silent wrong answer.
     """
+    if not heads:
+        return _NONE_AT_ALL
     return min(max(len(head) for head in heads), _THE_WIDEST_COLUMN_WORTH_HAVING)
 
 
-def _read(nodes: Sequence[TreeNode], inside_the_dialog: str) -> list[_Reading]:
+def _read(
+    nodes: Sequence[TreeNode], inside_the_dialog: str | tuple[str, ...]
+) -> list[_Reading]:
     enclosing = _the_dialogs_enclosing_each(nodes, inside_the_dialog)
     chrome = _which_are_window_chrome(nodes)
     return [
@@ -488,7 +508,7 @@ def _what_it_folds(nodes: Sequence[TreeNode], at: int) -> tuple[str, ...]:
 
 
 def _the_dialogs_enclosing_each(
-    nodes: Sequence[TreeNode], inside_the_dialog: str
+    nodes: Sequence[TreeNode], inside_the_dialog: str | tuple[str, ...]
 ) -> list[tuple[str, ...]]:
     """Which child windows each control sits in, recovered with one stack.
 
@@ -500,7 +520,7 @@ def _the_dialogs_enclosing_each(
     the scoping rule needs no second case: every control in it is inside one
     child window more than the tree alone would say.
     """
-    outermost = (inside_the_dialog,) if inside_the_dialog else ()
+    outermost = _dialog_path(inside_the_dialog)
     open_dialogs: list[tuple[int, str]] = []
     enclosing: list[tuple[str, ...]] = []
     for node in nodes:
@@ -537,25 +557,42 @@ def _how_many_controls_answer_each(readings: Sequence[_Reading]) -> list[int]:
     reaches exactly one. Counting names alone would mark the scoped call
     ambiguous too, which is the dump contradicting the API it documents.
     """
-    by_name: dict[tuple[Role, str], list[_Reading]] = defaultdict(list)
+    by_role_name: dict[tuple[Role, str], list[_Reading]] = defaultdict(list)
+    by_dialog_caption: dict[str, list[_Reading]] = defaultdict(list)
     for reading in readings:
-        if reading.node.role is not None and reading.node.name:
-            by_name[(reading.node.role, reading.node.name)].append(reading)
-    return [_how_many_answer(reading, by_name) for reading in readings]
+        node = reading.node
+        if not node.readable or node.depth == _ROOT_DEPTH:
+            continue
+        if _is_a_child_window(node):
+            by_dialog_caption[node.name].append(reading)
+        elif node.role is not None and node.name:
+            by_role_name[(node.role, node.name)].append(reading)
+    return [
+        _how_many_answer(reading, by_role_name, by_dialog_caption)
+        for reading in readings
+    ]
 
 
 def _how_many_answer(
-    reading: _Reading, by_name: dict[tuple[Role, str], list[_Reading]]
+    reading: _Reading,
+    by_role_name: dict[tuple[Role, str], list[_Reading]],
+    by_dialog_caption: dict[str, list[_Reading]],
 ) -> int:
-    if reading.node.role is None or not reading.node.name:
+    node = reading.node
+    if not node.readable or node.depth == _ROOT_DEPTH:
         return _NONE_AT_ALL
-    same_name = by_name[(reading.node.role, reading.node.name)]
-    return sum(1 for other in same_name if _within_the_same_scope(reading, other))
+    if _is_a_child_window(node):
+        candidates = by_dialog_caption[node.name]
+    elif node.role is not None and node.name:
+        candidates = by_role_name[(node.role, node.name)]
+    else:
+        return _NONE_AT_ALL
+    return sum(1 for other in candidates if _within_the_same_scope(reading, other))
 
 
 def _within_the_same_scope(reading: _Reading, other: _Reading) -> bool:
-    scope = reading.inside_the_dialog
-    return not scope or scope in other.enclosed_by
+    scope = reading.enclosed_by
+    return other.enclosed_by[: len(scope)] == scope
 
 
 def _a_head_for(node: TreeNode) -> str:
@@ -573,21 +610,24 @@ def _the_id_of(node: TreeNode) -> str:
 def _a_tail_for(reading: _Reading, how_many_answer: int) -> _Tail:
     """The copy-paste query, or the reason there is not one. Never both, never neither."""
     node = reading.node
+    if node.depth == _ROOT_DEPTH:
+        text = _THE_ROOT if node.readable else _IT_STOPPED_ANSWERING
+        return _Tail(text, _Kind.THE_ROOT)
     if not node.readable:
         return _Tail(_IT_STOPPED_ANSWERING, _Kind.UNREACHABLE)
-    if node.depth == _ROOT_DEPTH:
-        return _Tail(_THE_ROOT, _Kind.THE_ROOT)
     if _is_a_child_window(node):
-        # Ahead of every rule below it: a dialog is a WindowControl, which is
-        # not a role any query asks for, so the generic reason would fire on
-        # the one control the reader most needs a call for. Unscoped even when
-        # it is nested, because `dialog_titled` searches at any depth.
-        return _Tail(_the_scope(node.name), _Kind.ADDRESSABLE)
+        query = _the_scope((*reading.enclosed_by, node.name))
+        if how_many_answer > _ONE:
+            return _Tail(
+                _AMBIGUOUS.format(how_many=how_many_answer, query=query),
+                _Kind.AMBIGUOUS,
+            )
+        return _Tail(query, _Kind.ADDRESSABLE)
     if node.role is None:
         return _Tail(_why_no_query_reaches(reading), _Kind.UNREACHABLE)
     if not node.name:
         return _Tail(_NOTHING_TO_MATCH_ON, _Kind.UNREACHABLE)
-    query = _the_query_for(node, reading.inside_the_dialog)
+    query = _the_query_for(node.role, node.name, reading.enclosed_by)
     if how_many_answer > _ONE:
         return _Tail(
             _AMBIGUOUS.format(how_many=how_many_answer, query=query), _Kind.AMBIGUOUS
@@ -601,20 +641,18 @@ def _why_no_query_reaches(reading: _Reading) -> str:
     return _NO_ROLE_LIKE_IT.format(control_type=reading.node.control_type)
 
 
-def _the_query_for(node: TreeNode, inside_the_dialog: str = _NO_DIALOG) -> str:
+def _the_query_for(role: Role, name: str, enclosing: Sequence[str] = ()) -> str:
     # The method's name is the role's, spelled the way a test writes it: the
     # reader is being handed a line to paste, not a description of one.
-    return (
-        f"{_the_scope(inside_the_dialog)}"
-        f".{node.role.name.lower()}({_as_written_in_a_test(node.name)})"
-    )
+    return f"{_the_scope(enclosing)}.{role.name.lower()}({_as_written_in_a_test(name)})"
 
 
-def _the_scope(inside_the_dialog: str) -> str:
-    if not inside_the_dialog:
+def _the_scope(dialogs: Sequence[str]) -> str:
+    if not dialogs:
         return _THE_APP
-    return f"{_THE_APP}.dialog({_as_written_in_a_test(inside_the_dialog)})"
+    chain = "".join(f".dialog({_as_written_in_a_test(caption)})" for caption in dialogs)
+    return f"{_THE_APP}{chain}"
 
 
 def _as_written_in_a_test(name: str) -> str:
-    return f'"{name}"'
+    return json.dumps(name, ensure_ascii=False)

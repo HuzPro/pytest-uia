@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import replace
 from typing import Protocol, TypeVar
 
@@ -23,12 +22,13 @@ from pytest_uia.domain.errors import (
     TextNeverSettled,
 )
 from pytest_uia.domain.locator import Element, Locator, ScopedLocator
-from pytest_uia.domain.name_match import NameMatch
+from pytest_uia.domain.name_match import ById, NameMatch
 from pytest_uia.domain.query import Query, Role
 from pytest_uia.domain.tree import DEFAULT_LIMITS, DumpLimits, Walk
 from pytest_uia.domain.waiting import RetryPolicy, poll
 
 DEFAULT_POLICY = RetryPolicy()
+_POLITE_CLOSE_GRACE_SECONDS = 1.0
 
 T = TypeVar("T")
 
@@ -64,21 +64,23 @@ class ElementQueries:
     """
 
     def button(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.BUTTON, name, timeout)
 
     def textbox(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.TEXTBOX, name, timeout)
 
     def text(
-        self, value: str | NameMatch, *, timeout: float | None = None
+        self, value: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.TEXT, value, timeout)
 
-    def tab(self, name: str | NameMatch, *, timeout: float | None = None) -> UIElement:
+    def tab(
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
+    ) -> UIElement:
         """One tab of a notebook, which `click()` selects.
 
         The control a test reaches before it can reach anything on the page
@@ -92,121 +94,123 @@ class ElementQueries:
     # generated from the role table: these are the whole vocabulary a test
     # author has, and a name an editor cannot complete is a name nobody finds.
     def checkbox(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.CHECKBOX, name, timeout)
 
     def radio(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.RADIO, name, timeout)
 
     def slider(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.SLIDER, name, timeout)
 
     def spinbox(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.SPINBOX, name, timeout)
 
     def combobox(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.COMBOBOX, name, timeout)
 
     def listbox(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
-        """A list. Rows a provider exposes are `list_item`; Tk's are not in the tree."""
+        """A list. Rows a provider exposes are `list_item`."""
         return self._element_for(Role.LISTBOX, name, timeout)
 
-    def tree(self, name: str | NameMatch, *, timeout: float | None = None) -> UIElement:
-        """A tree. Nodes a provider exposes are `tree_item`; Tk's are not in the tree."""
+    def tree(
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
+    ) -> UIElement:
+        """A tree. Nodes a provider exposes are `tree_item`."""
         return self._element_for(Role.TREE, name, timeout)
 
     def progressbar(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.PROGRESSBAR, name, timeout)
 
     def scrollbar(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.SCROLLBAR, name, timeout)
 
     def group(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """A frame or labelled group; the usual scope a row query starts from."""
         return self._element_for(Role.GROUP, name, timeout)
 
     def image(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """A picture or drawing surface. What it *shows* is paint: see the OCR path."""
         return self._element_for(Role.IMAGE, name, timeout)
 
     def split_button(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """A button with a menu attached."""
         return self._element_for(Role.SPLIT_BUTTON, name, timeout)
 
     def separator(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.SEPARATOR, name, timeout)
 
     def thumb(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """A drag handle: a `ttk.Sizegrip`, or the thumb of a scrollbar."""
         return self._element_for(Role.THUMB, name, timeout)
 
     def tab_strip(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """The strip a notebook's tabs sit on. Its tabs are `app.tab(...)`."""
         return self._element_for(Role.TAB_STRIP, name, timeout)
 
     def list_item(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """One row of a list, where the list's provider exposes its rows."""
         return self._element_for(Role.LIST_ITEM, name, timeout)
 
     def tree_item(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """One node of a tree, where the tree's provider exposes its nodes."""
         return self._element_for(Role.TREE_ITEM, name, timeout)
 
     def menu_item(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.MENU_ITEM, name, timeout)
 
     def data_item(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """One cell or row of a data grid."""
         return self._element_for(Role.DATA_ITEM, name, timeout)
 
     def hyperlink(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.HYPERLINK, name, timeout)
 
     def document(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """A document surface: what a browser calls its whole web area."""
         return self._element_for(Role.DOCUMENT, name, timeout)
 
     def _element_for(
-        self, role: Role, name: str | NameMatch, timeout: float | None
+        self, role: Role, name: str | NameMatch | ById, timeout: float | None
     ) -> UIElement:
         raise NotImplementedError
 
@@ -219,7 +223,7 @@ class UIElement(ElementQueries):
     where the implicit wait lives, and the only place it lives.
 
     Carries the query vocabulary itself, scoped to its own inside: the element
-    `app.group("record 23256").text("1m 8s")` means is searched for under the
+    `app.group("Task 1").text("Due today")` means is searched for under the
     row, resolved fresh alongside it on every look.
     """
 
@@ -248,7 +252,9 @@ class UIElement(ElementQueries):
         self._within_the_implicit_wait(lambda: self._one_that_matches().type_text(text))
 
     def read_text(self) -> str:
-        return self._resolve().read_text()
+        return self._within_the_implicit_wait(
+            lambda: self._one_that_matches().read_text()
+        )
 
     def is_checked(self) -> bool:
         """Whether a checkbox or radio button is currently on.
@@ -256,7 +262,9 @@ class UIElement(ElementQueries):
         A read, so it is never gated on provider trust: only *actions* are
         guesses about a control the MSAA proxy cannot really reach.
         """
-        return self._resolve().is_checked()
+        return self._within_the_implicit_wait(
+            lambda: self._one_that_matches().is_checked()
+        )
 
     def exists(self, *, timeout: float | None = None) -> bool:
         """Answer instead of raising, so a test can assert either way."""
@@ -313,7 +321,7 @@ class UIElement(ElementQueries):
         return self._locator.find(self._query)
 
     def _element_for(
-        self, role: Role, name: str | NameMatch, timeout: float | None
+        self, role: Role, name: str | NameMatch | ById, timeout: float | None
     ) -> UIElement:
         return UIElement(
             Query(role=role, name=name),
@@ -339,7 +347,7 @@ class UIElement(ElementQueries):
             # The adapter knows who is in the way; only this knows how long the
             # test was willing to wait for them, and both belong in the report.
             raise InputRefused(
-                f"synthetic mouse input was refused for {policy.timeout}s; {refusal}"
+                f"desktop input was refused for {policy.timeout}s; {refusal}"
             ) from refusal
         except ElementNotFound as miss:
             # Same bargain, and the symmetry matters: without the deadline, a
@@ -360,29 +368,29 @@ class UIElement(ElementQueries):
             ) from offscreen
 
 
-class Window(Protocol):
-    """The slice of a top-level window the driver depends on."""
+class WindowTree(Protocol):
+    """The one thing a dump needs of a window: the controls under it."""
+
+    def walk(self, limits: DumpLimits) -> Walk: ...
+
+
+class Window(WindowTree, Protocol):
+    """The slice of a top-level or child window the driver depends on."""
 
     @property
     def title(self) -> str: ...
+
+    @property
+    def runtime_id(self) -> tuple[int, ...]: ...
 
     @property
     def contents(self) -> Locator: ...
 
     def dialog_titled(self, title: str) -> Window: ...
 
+    def has_window(self, runtime_id: tuple[int, ...]) -> bool: ...
+
     def close(self) -> None: ...
-
-
-class WindowTree(Protocol):
-    """The one thing a dump needs of a window: the controls under it.
-
-    Deliberately not folded into `Window`. That port is also depended on by the
-    session, which has no business with a dump, and a dump has no business with
-    `close()`.
-    """
-
-    def walk(self, limits: DumpLimits) -> Walk: ...
 
 
 class RunningProcess(Protocol):
@@ -391,16 +399,22 @@ class RunningProcess(Protocol):
     @property
     def pid(self) -> int: ...
 
+    def wait_for_exit(self, timeout_seconds: float) -> bool: ...
+
     def terminate(self) -> None: ...
+
+
+def _dialog_path(inside_the_dialog: str | tuple[str, ...]) -> tuple[str, ...]:
+    if isinstance(inside_the_dialog, str):
+        return (inside_the_dialog,) if inside_the_dialog else ()
+    return tuple(caption for caption in inside_the_dialog if caption)
 
 
 class ElementSource(ElementQueries):
     """The widgets of exactly one window, and the implicit wait they inherit.
 
-    Shared by App and Dialog so that `button`, `textbox` and `text` mean the
-    same thing in both. The only difference between the two is which window's
-    subtree their queries are answered from, and that difference is the whole
-    point of `App.dialog`.
+    Shared by App and Dialog so that `button`, `textbox`, `text`, `dialog`,
+    `has_dialog` and `dump` mean the same thing in both.
     """
 
     def __init__(
@@ -408,15 +422,41 @@ class ElementSource(ElementQueries):
         locator: Locator,
         policy: RetryPolicy = DEFAULT_POLICY,
         *,
-        tree: WindowTree,
-        inside_the_dialog: str = "",
+        window: Window,
+        inside_the_dialog: str | tuple[str, ...] = (),
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._locator = locator
         self._policy = policy
-        self._tree = tree
-        # The caption, not a rendered call: how a scope is spelled is the
-        # domain's business, and this layer has no quoting rules of its own.
-        self._inside_the_dialog = inside_the_dialog
+        self._window = window
+        self._inside_the_dialog = _dialog_path(inside_the_dialog)
+        self._clock = clock
+        self._sleep = sleep
+
+    def dialog(self, title: str, *, timeout: float | None = None) -> Dialog:
+        """Address a child window by its caption, and search only inside it."""
+        dialog_window = self._child_window_titled(
+            title, waiting_at_most(self._policy, timeout)
+        )
+        return Dialog(
+            dialog_window.contents,
+            title=title,
+            opened_over=self._window,
+            window=dialog_window,
+            inside_the_dialog=(*self._inside_the_dialog, title),
+            policy=self._policy,
+            clock=self._clock,
+            sleep=self._sleep,
+        )
+
+    def has_dialog(self, title: str, *, timeout: float | None = None) -> bool:
+        """Answer instead of raising, so a test can assert either way."""
+        try:
+            self.dialog(title, timeout=timeout)
+        except DialogNotFound:
+            return False
+        return True
 
     def dump(self, *, limits: DumpLimits = DEFAULT_LIMITS) -> Dump:
         """Every control in this window, and the query that would find each one.
@@ -426,16 +466,33 @@ class ElementSource(ElementQueries):
         message, or the command line.
         """
         return dump_of(
-            self._tree.walk(limits), inside_the_dialog=self._inside_the_dialog
+            self._window.walk(limits), inside_the_dialog=self._inside_the_dialog
         )
 
+    def _child_window_titled(self, title: str, policy: RetryPolicy) -> Window:
+        try:
+            return poll(
+                lambda: self._window.dialog_titled(title),
+                policy,
+                retry_on=DialogNotFound,
+                clock=self._clock,
+                sleep=self._sleep,
+            )
+        except DialogNotFound as never_opened:
+            raise DialogNotFound(
+                f"no dialog titled {title!r} opened within {policy.timeout}s; "
+                f"{never_opened}"
+            ) from never_opened
+
     def _element_for(
-        self, role: Role, name: str | NameMatch, timeout: float | None
+        self, role: Role, name: str | NameMatch | ById, timeout: float | None
     ) -> UIElement:
         return UIElement(
             Query(role=role, name=name),
             self._locator,
             waiting_at_most(self._policy, timeout),
+            clock=self._clock,
+            sleep=self._sleep,
         )
 
 
@@ -453,44 +510,11 @@ class App(ElementSource):
         window: Window,
         process: RunningProcess,
         policy: RetryPolicy = DEFAULT_POLICY,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        super().__init__(locator, policy, tree=window)
-        self._window = window
+        super().__init__(locator, policy, window=window, clock=clock, sleep=sleep)
         self._process = process
-
-    def dialog(self, title: str, *, timeout: float | None = None) -> Dialog:
-        """Address a child window by its caption, and search only inside it.
-
-        Scoped by searching from the dialog's own control rather than from the
-        main window: the main window's subtree *contains* the dialog, so a
-        query answered there reaches both windows' controls and returns
-        whichever the tree offers first, which is the whole ambiguity a wizard
-        reusing captions runs into.
-
-        Waited for, because a dialog opens on the application's own message
-        pump: the click that asks for one has returned long before the window
-        exists.
-        """
-        dialog_window = self._child_window_titled(
-            title, waiting_at_most(self._policy, timeout)
-        )
-        return Dialog(
-            dialog_window.contents,
-            title=title,
-            opened_over=self._window,
-            # The dialog's own window, never the one underneath: a dialog's
-            # dump has to cover exactly the subtree its own queries search.
-            tree=dialog_window,
-            policy=self._policy,
-        )
-
-    def has_dialog(self, title: str, *, timeout: float | None = None) -> bool:
-        """Answer instead of raising, so a test can assert either way."""
-        try:
-            self.dialog(title, timeout=timeout)
-        except DialogNotFound:
-            return False
-        return True
 
     @property
     def pid(self) -> int:
@@ -502,31 +526,16 @@ class App(ElementSource):
 
     def close(self) -> None:
         """Ask the app to go away, then make sure it did."""
-        self._ask_the_window_to_close()
+        if self._ask_the_window_to_close():
+            self._process.wait_for_exit(_POLITE_CLOSE_GRACE_SECONDS)
         self._process.terminate()
 
-    def _child_window_titled(self, title: str, policy: RetryPolicy) -> Window:
+    def _ask_the_window_to_close(self) -> bool:
         try:
-            return poll(
-                lambda: self._window.dialog_titled(title),
-                policy,
-                retry_on=DialogNotFound,
-            )
-        except DialogNotFound as never_opened:
-            # The window that was searched knows where it looked; only this
-            # knows how long the test was willing to wait, and both belong in
-            # the report.
-            raise DialogNotFound(
-                f"no dialog titled {title!r} opened within {policy.timeout}s; "
-                f"{never_opened}"
-            ) from never_opened
-
-    def _ask_the_window_to_close(self) -> None:
-        # Best effort by design, and deliberately blind to what went wrong. A
-        # window whose provider has already died raises here, and that is
-        # precisely the run where the process behind it most needs killing.
-        with suppress(Exception):
             self._window.close()
+        except Exception:  # noqa: BLE001
+            return False
+        return True
 
 
 class Dialog(ElementSource):
@@ -543,28 +552,46 @@ class Dialog(ElementSource):
         *,
         title: str,
         opened_over: Window,
-        tree: WindowTree,
+        window: Window,
+        inside_the_dialog: str | tuple[str, ...] = (),
         policy: RetryPolicy = DEFAULT_POLICY,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        super().__init__(locator, policy, tree=tree, inside_the_dialog=title)
+        path = _dialog_path(inside_the_dialog) or (title,)
+        super().__init__(
+            locator,
+            policy,
+            window=window,
+            inside_the_dialog=path,
+            clock=clock,
+            sleep=sleep,
+        )
         self._title = title
         self._opened_over = opened_over
+        # Pinned at open time so wait_closed() distinguishes this instance from
+        # a later wizard step that reuses the same caption.
+        self._runtime_id = window.runtime_id
+
+    @property
+    def title(self) -> str:
+        return self._title
 
     def wait_closed(self, *, timeout: float | None = None) -> None:
         """Block until the application has taken this dialog off screen."""
         policy = waiting_at_most(self._policy, timeout)
         try:
-            poll(self._no_longer_on_screen, policy, retry_on=DialogStillOpen)
+            poll(
+                self._no_longer_on_screen,
+                policy,
+                retry_on=DialogStillOpen,
+                clock=self._clock,
+                sleep=self._sleep,
+            )
         except DialogStillOpen as lingering:
             raise DialogStillOpen(f"{lingering} after {policy.timeout}s") from lingering
 
     def _no_longer_on_screen(self) -> None:
-        # Asked of the window underneath rather than of the control this dialog
-        # was found through: a window that has been destroyed leaves a handle
-        # whose every property access fails, and "it raised" is not the same
-        # answer as "it is gone".
-        try:
-            self._opened_over.dialog_titled(self._title)
-        except DialogNotFound:
+        if not self._opened_over.has_window(self._runtime_id):
             return
         raise DialogStillOpen(f"dialog {self._title!r} is still on screen")

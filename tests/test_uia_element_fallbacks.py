@@ -18,7 +18,13 @@ import pytest
 import uiautomation as auto
 from comtypes import COMError
 
-from pytest_uia.adapters.uia import UiaElement
+from pytest_uia.adapters.uia import (
+    AlwaysTrustProviders,
+    NeverTrustProviders,
+    RealProvidersOnly,
+    UiaElement,
+    provider_trust_for,
+)
 from pytest_uia.domain.errors import InputRefused, StillOffscreen
 
 pytestmark = pytest.mark.skipif(
@@ -677,3 +683,253 @@ def test_typing_into_a_control_whose_value_pattern_fails_falls_back_to_the_keybo
     assert control.typed == [("Write the report", True)], (
         "a provider that refuses SetValue should not swallow the test's text"
     )
+
+
+class ToggleReadingControl(PatternlessControl):
+    """Test double: a checkbox reporting a specific ToggleState."""
+
+    def __init__(self, state: int) -> None:
+        super().__init__()
+        self.ToggleState = state
+
+    def GetPattern(self, patternId: int) -> ToggleReadingControl | None:
+        if patternId == auto.PatternId.TogglePattern:
+            return self
+        return None
+
+
+class SelectionReadingRadio(PatternlessControl):
+    """Test double: a radio button reporting IsSelected through SelectionItemPattern."""
+
+    def __init__(self, selected: bool) -> None:
+        super().__init__()
+        self.IsSelected = selected
+
+    def GetPattern(self, patternId: int) -> SelectionReadingRadio | None:
+        if patternId == auto.PatternId.SelectionItemPattern:
+            return self
+        return None
+
+
+class ValueReadingControl(PatternlessControl):
+    """Test double: a control of a chosen ControlType exposing ValuePattern."""
+
+    def __init__(self, control_type: int, *, name: str, value: str | None) -> None:
+        super().__init__()
+        self.ControlType = control_type
+        self.Name = name
+        self.Value = value
+
+    def GetPattern(self, patternId: int) -> ValueReadingControl | None:
+        if patternId == auto.PatternId.ValuePattern:
+            return self
+        return None
+
+
+class TrustedValueControl(PatternlessControl):
+    """Test double: a trusted control recording calls to ValuePattern.SetValue."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.values_set: list[str] = []
+
+    def GetPattern(self, patternId: int) -> TrustedValueControl | None:
+        if patternId == auto.PatternId.ValuePattern:
+            return self
+        return None
+
+    def SetValue(self, value: str) -> None:
+        self.values_set.append(value)
+
+
+class RefusingScrollRow(ScrollableOffscreenRow):
+    """Test double: a row whose ScrollIntoView raises COMError."""
+
+    def ScrollIntoView(self) -> None:
+        raise _provider_refuses()
+
+
+def test_is_checked_reads_toggle_pattern_state() -> None:
+    on = UiaElement(ToggleReadingControl(auto.ToggleState.On), RecordingWindow())
+    off = UiaElement(ToggleReadingControl(auto.ToggleState.Off), RecordingWindow())
+
+    assert on.is_checked() is True
+    assert off.is_checked() is False
+
+
+def test_is_checked_falls_back_to_selection_item_pattern_for_radio_buttons() -> None:
+    selected = UiaElement(SelectionReadingRadio(True), RecordingWindow())
+    unselected = UiaElement(SelectionReadingRadio(False), RecordingWindow())
+
+    assert selected.is_checked() is True
+    assert unselected.is_checked() is False
+
+
+def test_is_checked_returns_false_for_a_control_with_neither_pattern() -> None:
+    assert UiaElement(PatternlessControl(), RecordingWindow()).is_checked() is False
+
+
+@pytest.mark.parametrize(
+    ("control_type", "name", "value"),
+    [
+        (auto.ControlType.EditControl, "Title", "Draft"),
+        (auto.ControlType.ProgressBarControl, "Progress", "75"),
+        (auto.ControlType.SpinnerControl, "Quantity", "12"),
+        (auto.ControlType.ComboBoxControl, "Country", "Canada"),
+    ],
+)
+def test_read_text_reads_value_pattern_for_value_bearing_controls(
+    control_type: int, name: str, value: str
+) -> None:
+    control = ValueReadingControl(control_type, name=name, value=value)
+    assert UiaElement(control, RecordingWindow()).read_text() == value
+
+
+def test_read_text_coerces_none_value_to_empty_string() -> None:
+    control = ValueReadingControl(
+        auto.ControlType.EditControl, name="Title", value=None
+    )
+    assert UiaElement(control, RecordingWindow()).read_text() == ""
+
+
+@pytest.mark.parametrize(
+    "control_type",
+    [auto.ControlType.ButtonControl, auto.ControlType.TextControl],
+)
+def test_read_text_reads_name_rather_than_value_for_labels_and_buttons(
+    control_type: int,
+) -> None:
+    control = ValueReadingControl(control_type, name="Save", value="unexpected value")
+    assert UiaElement(control, RecordingWindow()).read_text() == "Save"
+
+
+def test_typing_empty_text_on_keyboard_fallback_returns_without_calling_send_keys() -> (
+    None
+):
+    control = PatternlessControl()
+    window = RecordingWindow()
+    UiaElement(control, window).type_text("")
+
+    assert control.typed == []
+    assert window.activations == 0
+
+
+def test_typing_empty_text_into_a_proxied_textbox_does_not_click_or_send_keys() -> None:
+    journal = JournallingPointer()
+    UiaElement(ProxiedTextBox(journal), RecordingWindow(), pointer=journal).type_text(
+        ""
+    )
+
+    assert journal.acts == []
+
+
+def test_typing_empty_text_through_a_trusted_value_pattern_clears_the_box() -> None:
+    control = TrustedValueControl()
+    UiaElement(control, RecordingWindow()).type_text("")
+
+    assert control.values_set == [""]
+
+
+@pytest.mark.parametrize(
+    ("raw", "escaped"),
+    [
+        ('{"a": 1}', '{{}"a": 1{}}'),
+        ("{Delete}", "{{}Delete{}}"),
+        ("{}{{}}", "{{}{}}{{}{{}{}}{}}"),
+    ],
+)
+def test_keyboard_fallback_escapes_braces_so_literal_text_never_fires_special_keys(
+    raw: str, escaped: str
+) -> None:
+    control = PatternlessControl()
+    UiaElement(control, RecordingWindow()).type_text(raw)
+
+    assert control.typed == [(escaped, True)]
+
+
+def test_proxied_textbox_escapes_braces_before_sending_keys() -> None:
+    journal = JournallingPointer()
+    UiaElement(ProxiedTextBox(journal), RecordingWindow(), pointer=journal).type_text(
+        "{Delete}"
+    )
+
+    assert journal.acts == [f"clicked {_ITS_CENTRE}", "typed '{{}Delete{}}'"]
+
+
+def test_trusted_value_pattern_receives_braces_verbatim_without_escaping() -> None:
+    control = TrustedValueControl()
+    UiaElement(control, RecordingWindow()).type_text('{"a": 1}')
+
+    assert control.values_set == ['{"a": 1}']
+
+
+def test_mouse_click_fallback_refuses_an_empty_bounding_rectangle() -> None:
+    control = PatternlessControl()
+    control.BoundingRectangle = auto.Rect(0, 0, 0, 0)
+    pointer = RecordingPointer()
+    element = UiaElement(control, RecordingWindow(), pointer=pointer)
+
+    with pytest.raises(StillOffscreen):
+        element.click()
+
+    assert pointer.clicks == []
+
+
+def test_scroll_into_view_reports_refusal_when_the_pattern_raises_com_error() -> None:
+    element = UiaElement(RefusingScrollRow(), RecordingWindow())
+
+    with pytest.raises(StillOffscreen) as failure:
+        element.scroll_into_view()
+
+    reason = str(failure.value)
+    assert "refused" in reason
+    assert "accepted" not in reason
+
+
+def test_provider_trust_for_maps_all_three_modes_and_rejects_unknown_ones() -> None:
+    assert isinstance(provider_trust_for("auto"), RealProvidersOnly)
+    assert isinstance(provider_trust_for("always"), AlwaysTrustProviders)
+    assert isinstance(provider_trust_for("never"), NeverTrustProviders)
+    with pytest.raises(ValueError, match="unknown trust_invoke mode"):
+        provider_trust_for("sometimes")
+
+
+def test_always_trust_invokes_proxied_controls_without_the_mouse() -> None:
+    control = ProxiedControl()
+    pointer = RecordingPointer()
+    element = UiaElement(
+        control,
+        RecordingWindow(),
+        pointer=pointer,
+        trust=AlwaysTrustProviders(),
+    )
+
+    element.click()
+
+    assert control.invocations == 1
+    assert pointer.clicks == []
+
+
+def test_never_trust_clicks_winforms_controls_with_the_mouse_instead_of_invoking() -> (
+    None
+):
+    control = WinFormsControl()
+    pointer = RecordingPointer()
+    element = UiaElement(
+        control,
+        RecordingWindow(),
+        pointer=pointer,
+        trust=NeverTrustProviders(),
+    )
+
+    element.click()
+
+    assert control.invocations == 0
+    assert pointer.clicks == [_ITS_CENTRE]
+
+
+def test_contents_locator_preserves_provider_trust_rule() -> None:
+    trust = NeverTrustProviders()
+    element = UiaElement(PatternlessControl(), RecordingWindow(), trust=trust)
+
+    assert element.contents()._trust is trust

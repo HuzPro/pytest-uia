@@ -9,6 +9,7 @@ desktop arrives as a port.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Protocol
 from warnings import warn
 
@@ -73,6 +74,9 @@ class NotOursToEnd:
     def pid(self) -> int:
         return self._pid
 
+    def wait_for_exit(self, timeout_seconds: float) -> bool:
+        return True
+
     def terminate(self) -> None:
         return
 
@@ -84,7 +88,7 @@ class GuiSession:
         self,
         *,
         desktop: Desktop,
-        start_process: Callable[[Sequence[str]], LaunchedProcess] = AppProcess.launch,
+        start_process: Callable[..., LaunchedProcess] = AppProcess.launch,
         policy: RetryPolicy = DEFAULT_POLICY,
     ) -> None:
         self._desktop = desktop
@@ -93,17 +97,32 @@ class GuiSession:
         self._apps: list[App] = []
         self._unclaimed: list[RunningProcess] = []
 
-    def launch(self, command: Sequence[str], *, ready_timeout: float = 30.0) -> App:
+    def launch(
+        self,
+        command: Sequence[str],
+        *,
+        cwd: Path | None = None,
+        ready_timeout: float = 30.0,
+    ) -> App:
         """Start the command and block until its window is on screen."""
-        process = self._start_process(command)
+        process = (
+            self._start_process(command)
+            if cwd is None
+            else self._start_process(command, cwd=cwd)
+        )
         # Held by the session until an App can take it over. An app that never
         # paints is exactly the one that would otherwise be left running.
         self._unclaimed.append(process)
-        window = poll(
-            lambda: self._whatever_window_it_paints(process),
-            self._looking_for_at_most(ready_timeout),
-            retry_on=WindowNotFound,
-        )
+        try:
+            window = poll(
+                lambda: self._whatever_window_it_paints(process),
+                self._looking_for_at_most(ready_timeout),
+                retry_on=WindowNotFound,
+            )
+        except WindowNotFound as missing:
+            raise WindowNotFound(
+                f"no window appeared within {ready_timeout}s; {missing}"
+            ) from missing
         app = App(window.contents, window=window, process=process, policy=self._policy)
         self._apps.append(app)
         self._unclaimed.remove(process)
@@ -111,11 +130,16 @@ class GuiSession:
 
     def attach(self, *, title: str, timeout: float = 10.0) -> App:
         """Drive a window this session did not start, found by its caption."""
-        window = poll(
-            lambda: self._desktop.window_titled(title),
-            self._looking_for_at_most(timeout),
-            retry_on=WindowNotFound,
-        )
+        try:
+            window = poll(
+                lambda: self._desktop.window_titled(title),
+                self._looking_for_at_most(timeout),
+                retry_on=WindowNotFound,
+            )
+        except WindowNotFound as missing:
+            raise WindowNotFound(
+                f"no window titled {title!r} appeared within {timeout}s; {missing}"
+            ) from missing
         # Not added to the shutdown list on purpose: see NotOursToEnd.
         return App(
             window.contents,
@@ -150,16 +174,23 @@ class GuiSession:
         return RetryPolicy(timeout=timeout, interval=self._policy.interval)
 
 
-def session_on_this_desktop(*, policy: RetryPolicy = DEFAULT_POLICY) -> GuiSession:
+def session_on_this_desktop(
+    *,
+    policy: RetryPolicy = DEFAULT_POLICY,
+    trust_invoke: str = "auto",
+) -> GuiSession:
     """Composition root: a session wired to the real Windows desktop.
 
     The UIA adapter is imported here rather than at module scope so that
     importing this package (which pytest does on every platform the moment the
     plugin is installed) never requires `uiautomation` to be present.
     """
-    from pytest_uia.adapters.uia import UiaDesktop
+    from pytest_uia.adapters.uia import UiaDesktop, provider_trust_for
 
-    return GuiSession(desktop=UiaDesktop(), policy=policy)
+    return GuiSession(
+        desktop=UiaDesktop(trust=provider_trust_for(trust_invoke)),
+        policy=policy,
+    )
 
 
 def _refuse_to_wait_for_a_command_that_is_already_over(

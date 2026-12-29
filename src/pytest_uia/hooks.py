@@ -26,6 +26,8 @@ from pytest_uia.application.session import GuiSession, session_on_this_desktop
 from pytest_uia.domain.waiting import RetryPolicy
 
 _TIMEOUT_OPTION = "--uia-timeout"
+_TRUST_INVOKE_OPTION = "--uia-trust-invoke"
+_TRUST_INVOKE_CHOICES = ("auto", "always", "never")
 
 GUI_MARKER = (
     "gui: spawns and drives real windows on the local desktop "
@@ -47,6 +49,18 @@ def pytest_addoption(parser: pytest.Parser) -> None:
             "individual lookups can still override it with timeout=."
         ),
     )
+    group.addoption(
+        _TRUST_INVOKE_OPTION,
+        action="store",
+        choices=_TRUST_INVOKE_CHOICES,
+        default="auto",
+        help=(
+            "When to drive controls through UIA action patterns (Invoke, "
+            "Toggle, Select, SetValue) instead of mouse and keyboard: "
+            "'auto' trusts real providers and known frameworks, 'always' "
+            "trusts every provider, 'never' always uses mouse and keyboard."
+        ),
+    )
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -59,7 +73,10 @@ def pytest_configure(config: pytest.Config) -> None:
 @pytest.fixture
 def gui(request: pytest.FixtureRequest) -> Iterator[GuiSession]:
     """A session that owns every app the test launches, and outlives none of them."""
-    session = session_on_this_desktop(policy=_implicit_wait_from(request.config))
+    session = session_on_this_desktop(
+        policy=_implicit_wait_from(request.config),
+        trust_invoke=request.config.getoption(_TRUST_INVOKE_OPTION),
+    )
     try:
         yield session
     finally:

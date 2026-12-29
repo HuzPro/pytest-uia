@@ -65,12 +65,13 @@ def run(request: Request, screen: Screen) -> int:
     """Dump the window that was asked for, or say what is on screen instead."""
     try:
         app = screen.attach(request.title, request.attach_timeout)
+        rendered = request.rendering_of(app.dump(limits=request.limits))
     except WindowNotFound:
         print(_nothing_is_called_that(request.title, screen.captions()))
         return _NO_SUCH_WINDOW
     # The one place the dump prints itself: there is no failing test to attach
     # it to here, and no captured output for it to disappear into.
-    print(request.rendering_of(app.dump(limits=request.limits)))
+    print(rendered)
     return _FINE
 
 

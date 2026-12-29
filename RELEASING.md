@@ -9,7 +9,8 @@ the workflow's identity directly, so no API token exists anywhere.
 
 1. Both suites green: `pytest -m "not gui" -q`, then `pytest -m gui -q` on a
    quiet desktop (foreground contention fails specs that are not wrong).
-2. `ruff check src tests` and `ruff format --check src tests` clean.
+2. `ruff check src tests`, `ruff format --check src tests`, and
+   `mypy --ignore-missing-imports src/pytest_uia` clean.
 3. `__version__` in `src/pytest_uia/__init__.py` is the version being shipped;
    the workflow refuses a tag that disagrees with it.
 4. `CHANGELOG.md`'s top section is `## <version> - <date>` with today's date.
@@ -21,25 +22,20 @@ then:
 
 ```powershell
 git push origin main
-git tag -a v0.7.1 -m "0.7.1"
-git push origin v0.7.1
+git tag -a v0.9.0 -m "0.9.0"
+git push origin v0.9.0
 ```
 
 `gh run watch` shows the rest. Versions that reach PyPI are permanent;
 re-uploading an existing one is refused.
 
-## One-time setup, before the first tag ever pushed
+## After publishing
 
-On PyPI, under **Account settings > Publishing**, add a pending publisher:
-project `pytest-uia`, publisher GitHub, owner `HuzPro`, repository
-`pytest-uia`, workflow `publish.yml`, environment `pypi`. No token to create or
-store. A pending publisher is not a reservation: the first successful upload is
-what claims the name.
+Cut a GitHub release from the `CHANGELOG.md` section and verify the published
+wheel in a fresh virtual environment (`pip install pytest-uia`).
 
-## After the first publish
+## One-time setup (already configured)
 
-Flip the README's install instructions from the clone to
-`pip install pytest-uia[ocr]`, strike *PyPI publishing* from the ROADMAP's
-not-yet list, cut a GitHub release from the CHANGELOG section, and verify with
-a `pip install pytest-uia` in a virtual environment that has never seen this
-repository.
+On PyPI, under **Account settings > Publishing**, `pytest-uia` uses a GitHub
+Trusted Publisher targeting owner `HuzPro`, repository `pytest-uia`, workflow
+`publish.yml`, environment `pypi`. No API token is stored anywhere.

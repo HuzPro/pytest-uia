@@ -314,7 +314,7 @@ def test_an_id_query_is_declined_by_the_pixel_link_before_any_screen_grab() -> N
 
     # When the pixel link is asked for it
     with pytest.raises(ElementNotFound) as miss:
-        locator.find(Query(role=Role.TEXTBOX, name=by_id("date-time-edit")))
+        locator.find(Query(role=Role.TEXTBOX, name=by_id("due-date")))
 
     # Then it declined without stealing the foreground for a photograph that
     # could never carry an id
@@ -350,3 +350,52 @@ def test_a_click_windows_drops_is_reported_rather_than_passing_for_a_click() -> 
     assert _WHY_THE_DESKTOP_REFUSED in str(refusal.value), (
         f"the refusal has to reach the caller intact: {refusal.value}"
     )
+
+
+def test_asking_whether_ocr_located_words_are_checked_answers_false() -> None:
+    element = _element_clicked_through(RecordingPointer())
+
+    assert element.is_checked() is False
+
+
+class ZeroAreaRectangle:
+    """Test double: a minimized or collapsed window with no pixels."""
+
+    left = 0
+    top = 0
+
+    def __init__(self, width: int, height: int) -> None:
+        self._width = width
+        self._height = height
+
+    def width(self) -> int:
+        return self._width
+
+    def height(self) -> int:
+        return self._height
+
+
+class CollapsedWindow(RecordingWindow):
+    """Test double: a window that came forward but has a zero-area rectangle."""
+
+    Name = "Collapsed"
+
+    def __init__(self, width: int, height: int) -> None:
+        super().__init__()
+        self.BoundingRectangle = ZeroAreaRectangle(width, height)
+
+
+@pytest.mark.parametrize(("width", "height"), [(0, 32), (64, 0), (0, 0)])
+def test_a_window_with_no_on_screen_pixels_misses_before_capturing(
+    width: int, height: int
+) -> None:
+    locator = ocr.OcrLocator(
+        CollapsedWindow(width, height),
+        reader=NeverAskedReader(),
+        capture=NeverAskedCapture(),
+    )
+
+    with pytest.raises(ElementNotFound) as miss:
+        locator.find(TASK_CREATED)
+
+    assert "no on-screen pixels" in str(miss.value)

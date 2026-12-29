@@ -2,14 +2,17 @@
 
 A launched pid is often a shim (venv launcher, console script, `.bat`) whose
 child owns the window, so window resolution matches against the whole process
-family. `ctypes.windll` is reached lazily so the module imports off Windows.
+family. `ctypes.WinDLL` is created lazily so the module imports off Windows.
 """
 
 from __future__ import annotations
 
 import ctypes
+import sys
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from functools import lru_cache
+from typing import Any
 
 _ALL_PROCESSES = 0x00000002  # TH32CS_SNAPPROCESS
 _NOT_A_SNAPSHOT = -1  # INVALID_HANDLE_VALUE
@@ -86,9 +89,6 @@ class _ProcessEntry(ctypes.Structure):
 @contextmanager
 def _snapshot_of_every_process() -> Iterator[ctypes.c_void_p]:
     kernel32 = _kernel32()
-    # Without an explicit restype ctypes truncates the handle to a C int, and
-    # every call made with what is left addresses nothing.
-    kernel32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
     snapshot = kernel32.CreateToolhelp32Snapshot(_ALL_PROCESSES, 0)
     if snapshot in (None, ctypes.c_void_p(_NOT_A_SNAPSHOT).value):
         raise OSError("Windows would not take a snapshot of the process table")
@@ -101,5 +101,11 @@ def _snapshot_of_every_process() -> Iterator[ctypes.c_void_p]:
         kernel32.CloseHandle(handle)
 
 
-def _kernel32() -> ctypes.WinDLL:
-    return ctypes.windll.kernel32
+@lru_cache(maxsize=1)
+def _kernel32() -> Any:
+    if sys.platform != "win32":
+        raise RuntimeError("Win32 process snapshots are only available on Windows")
+    dll = ctypes.WinDLL("kernel32")
+    # Without an explicit restype ctypes truncates a 64-bit handle to a C int.
+    dll.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    return dll

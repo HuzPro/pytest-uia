@@ -21,7 +21,7 @@ from pytest_uia.domain.errors import (
     StillOffscreen,
     TextNeverSettled,
 )
-from pytest_uia.domain.name_match import containing
+from pytest_uia.domain.name_match import by_id, containing
 from pytest_uia.domain.query import Query, Role
 from pytest_uia.domain.tree import DumpLimits, TreeNode, Walk
 from pytest_uia.domain.waiting import RetryPolicy
@@ -217,16 +217,34 @@ def _a_textbox(name: str) -> TreeNode:
 class FakeDialog:
     """Test double: a child window with a search of its own inside it."""
 
+    _next_id = 100
+
     def __init__(
-        self, title: str, contents: object, *, controls: Sequence[TreeNode] = ()
+        self,
+        title: str,
+        contents: object,
+        *,
+        controls: Sequence[TreeNode] = (),
+        dialogs: Sequence[FakeDialog] = (),
+        runtime_id: tuple[int, ...] | None = None,
     ) -> None:
         self.title = title
         self.contents = contents
         self.closes = 0
         self._controls = tuple(controls)
+        self._dialogs = {dialog.title: dialog for dialog in dialogs}
+        if runtime_id is None:
+            FakeDialog._next_id += 1
+            runtime_id = (42, FakeDialog._next_id)
+        self.runtime_id = runtime_id
 
     def dialog_titled(self, title: str) -> FakeDialog:
-        raise DialogNotFound(f"no window titled {title!r} inside {self.title!r}")
+        if title not in self._dialogs:
+            raise DialogNotFound(f"no window titled {title!r} inside {self.title!r}")
+        return self._dialogs[title]
+
+    def has_window(self, runtime_id: tuple[int, ...]) -> bool:
+        return any(dialog.runtime_id == runtime_id for dialog in self._dialogs.values())
 
     def walk(self, limits: DumpLimits) -> Walk:
         return Walk(nodes=(_the_window_control(self.title), *self._controls))
@@ -242,14 +260,23 @@ class FakeWindow:
         self, title: str = "Fixture", *, dialogs: Sequence[FakeDialog] = ()
     ) -> None:
         self.title = title
+        self.runtime_id: tuple[int, ...] = (42, 1)
         self.closes = 0
         self.dialogs_looked_up: list[str] = []
+        self.window_checks: list[tuple[int, ...]] = []
         self.limits_walked_with: list[DumpLimits] = []
         self._dialogs = {dialog.title: dialog for dialog in dialogs}
 
     def dialog_titled(self, title: str) -> FakeDialog:
         self.dialogs_looked_up.append(title)
         return self._whatever_is_open(title)
+
+    def has_window(self, runtime_id: tuple[int, ...]) -> bool:
+        self.window_checks.append(runtime_id)
+        return any(dialog.runtime_id == runtime_id for dialog in self._dialogs.values())
+
+    def replace_dialog(self, dialog: FakeDialog) -> None:
+        self._dialogs[dialog.title] = dialog
 
     def walk(self, limits: DumpLimits) -> Walk:
         self.limits_walked_with.append(limits)
@@ -315,7 +342,7 @@ class WindowWhoseDialogOpensOnAttempt(FakeWindow):
 
 
 class WindowWhoseDialogClosesOnAttempt(FakeWindow):
-    """Test double: a window whose dialog is gone from the Nth look onwards.
+    """Test double: a window whose dialog is gone from the Nth check onwards.
 
     A dialog is destroyed on the same message pump that opened it, so it
     outlives the click that dismissed it by exactly as long as the application
@@ -326,10 +353,11 @@ class WindowWhoseDialogClosesOnAttempt(FakeWindow):
         super().__init__(dialogs=[dialog])
         self._closes_on_attempt = closes_on_attempt
 
-    def _whatever_is_open(self, title: str) -> FakeDialog:
-        if len(self.dialogs_looked_up) >= self._closes_on_attempt:
-            raise DialogNotFound(f"no window titled {title!r} inside {self.title!r}")
-        return super()._whatever_is_open(title)
+    def has_window(self, runtime_id: tuple[int, ...]) -> bool:
+        self.window_checks.append(runtime_id)
+        if len(self.window_checks) >= self._closes_on_attempt:
+            return False
+        return any(dialog.runtime_id == runtime_id for dialog in self._dialogs.values())
 
 
 class FakeProcess:
@@ -338,6 +366,11 @@ class FakeProcess:
     def __init__(self) -> None:
         self.pid = 4242
         self.terminations = 0
+        self.exit_waits: list[float] = []
+
+    def wait_for_exit(self, timeout_seconds: float) -> bool:
+        self.exit_waits.append(timeout_seconds)
+        return False
 
     def terminate(self) -> None:
         self.terminations += 1
@@ -360,16 +393,42 @@ class TickingClock:
 
 
 def _app_looking_things_up_in(
-    chain: object, policy: RetryPolicy = _DEFAULT_WAIT
+    chain: object,
+    policy: RetryPolicy = _DEFAULT_WAIT,
+    *,
+    clock: object = None,
+    sleep: object = None,
 ) -> App:
     """An app whose window and process are stand-ins: these specs only search."""
-    return App(chain, window=FakeWindow(), process=FakeProcess(), policy=policy)
-
-
-def _app_whose_window_is(window: FakeWindow, policy: RetryPolicy = _NO_PAUSE) -> App:
-    """An app that can find nothing itself, so only a dialog's search can answer."""
+    kwargs: dict[str, object] = {}
+    if clock is not None:
+        kwargs["clock"] = clock
+    if sleep is not None:
+        kwargs["sleep"] = sleep
     return App(
-        ChainThatNeverFinds(), window=window, process=FakeProcess(), policy=policy
+        chain, window=FakeWindow(), process=FakeProcess(), policy=policy, **kwargs
+    )
+
+
+def _app_whose_window_is(
+    window: FakeWindow,
+    policy: RetryPolicy = _NO_PAUSE,
+    *,
+    clock: object = None,
+    sleep: object = None,
+) -> App:
+    """An app that can find nothing itself, so only a dialog's search can answer."""
+    kwargs: dict[str, object] = {}
+    if clock is not None:
+        kwargs["clock"] = clock
+    if sleep is not None:
+        kwargs["sleep"] = sleep
+    return App(
+        ChainThatNeverFinds(),
+        window=window,
+        process=FakeProcess(),
+        policy=policy,
+        **kwargs,
     )
 
 
@@ -407,12 +466,12 @@ def test_a_query_scoped_inside_another_element_is_answered_from_its_inside() -> 
     app = _app_looking_things_up_in(window_wide)
 
     # When the test clicks the button through the row
-    app.group("record 23256").button("Edit").click()
+    app.group("Task 1").button("Edit").click()
 
     # Then the window-wide search was asked only for the row, and the button
     # was asked for inside it, where a same-named button twenty rows down can
     # never answer instead
-    assert window_wide.queries == [Query(role=Role.GROUP, name="record 23256")]
+    assert window_wide.queries == [Query(role=Role.GROUP, name="Task 1")]
     assert inside_the_row.queries == [Query(role=Role.BUTTON, name="Edit")]
 
 
@@ -424,7 +483,7 @@ def test_a_scoped_click_lands_once_the_enclosing_row_has_been_painted() -> None:
     app = _app_looking_things_up_in(window_wide, policy=_NO_PAUSE)
 
     # When the test clicks through it
-    app.group("record 23256").button("Edit").click()
+    app.group("Task 1").button("Edit").click()
 
     # Then the whole path was resolved again on each look, inside one implicit
     # wait: the row's absence was retried, never cached, and the click landed
@@ -483,7 +542,10 @@ def test_a_row_that_never_gains_pixels_reports_how_long_it_was_given() -> None:
     # Given a row that stays offscreen whatever anyone does
     control = ControlThatNeverGainsPixels()
     app = _app_looking_things_up_in(
-        ChainThatFinds(control), policy=RetryPolicy(timeout=0.05, interval=0.0)
+        ChainThatFinds(control),
+        policy=RetryPolicy(timeout=0.05, interval=0.0),
+        clock=TickingClock(step=0.05),
+        sleep=lambda _seconds: None,
     )
 
     # When the test scrolls it into view
@@ -508,6 +570,15 @@ def test_a_loosened_name_travels_through_to_the_locator_as_itself() -> None:
     # Then the query carried the matcher itself: which names it accepts is the
     # domain's decision, not something a locator re-derives
     assert chain.queries == [Query(role=Role.TEXT, name=containing("Inbox"))]
+
+
+def test_an_automation_id_query_travels_through_element_queries() -> None:
+    chain = ChainThatFinds(RecordingControl())
+    app = _app_looking_things_up_in(chain)
+
+    app.textbox(by_id("due-date")).exists()
+
+    assert chain.queries == [Query(role=Role.TEXTBOX, name=by_id("due-date"))]
 
 
 # Every role a test can ask for: the enum member, the control type the UIA
@@ -765,7 +836,7 @@ def test_a_click_refused_for_the_whole_wait_blames_the_desktop_not_the_element()
     # Then the failure says how long it kept trying and who was in the way,
     # instead of reporting a missing element that was on screen the whole time
     reason = str(refusal.value)
-    assert "synthetic mouse input was refused for 2.0s" in reason, (
+    assert "desktop input was refused for 2.0s" in reason, (
         f"the reader has to be told this was the desktop refusing, and for how "
         f"long: {reason}"
     )
@@ -1128,9 +1199,13 @@ def test_closing_an_app_asks_its_window_first_and_then_ends_the_process() -> Non
     # When the test closes it
     app.close()
 
-    # Then it was asked to shut itself down, and then made sure of
+    # Then it was asked to shut itself down, given a brief grace wait to exit
+    # cleanly, and then made sure of
     assert window.closes == 1, (
         "an app that closes its own window runs whatever it runs on the way out"
+    )
+    assert len(process.exit_waits) == 1 and process.exit_waits[0] > 0, (
+        "polite WindowPattern.Close needs a short grace wait before termination"
     )
     assert process.terminations == 1, (
         "asking politely is not enough: a wedged app still has to be ended"
@@ -1149,7 +1224,9 @@ def test_closing_an_app_whose_window_has_already_died_still_ends_the_process() -
     # When teardown closes it
     app.close()
 
-    # Then the dead window did not stop the process from being ended
+    # Then the dead window did not stop the process from being ended, and did
+    # not waste a polite grace wait on a close call that already raised
+    assert process.exit_waits == []
     assert process.terminations == 1, (
         "a failure on the polite path is exactly when the forceful one matters"
     )
@@ -1215,7 +1292,12 @@ def test_a_dialog_that_never_opens_says_which_one_and_how_long_it_was_waited_for
 ):
     # Given a window that never shows the dialog a test is expecting
     window = FakeWindow("pytest-uia Tk Fixture")
-    app = _app_whose_window_is(window, RetryPolicy(timeout=2.0, interval=0.0))
+    app = _app_whose_window_is(
+        window,
+        RetryPolicy(timeout=2.0, interval=0.0),
+        clock=TickingClock(step=0.5),
+        sleep=lambda _seconds: None,
+    )
 
     # When the test addresses it
     with pytest.raises(DialogNotFound) as never_opened:
@@ -1266,9 +1348,9 @@ def test_waiting_for_a_dialog_to_close_returns_once_the_application_has_dismisse
     # Then it kept looking until the window went away, rather than believing the
     # click that dismissed it, the dialog outlives that click by however long
     # the application takes to notice
-    assert len(window.dialogs_looked_up) == 3, (
+    assert len(window.window_checks) == 3, (
         f"a dialog still closing must be waited out, not failed on after "
-        f"{len(window.dialogs_looked_up)} look(s)"
+        f"{len(window.window_checks)} check(s)"
     )
 
 
@@ -1279,7 +1361,12 @@ def test_a_dialog_that_never_closes_says_which_one_and_how_long_it_was_waited_fo
     window = FakeWindow(
         "pytest-uia Tk Fixture", dialogs=[FakeDialog(SETTINGS, ChainThatNeverFinds())]
     )
-    app = _app_whose_window_is(window, RetryPolicy(timeout=2.0, interval=0.0))
+    app = _app_whose_window_is(
+        window,
+        RetryPolicy(timeout=2.0, interval=0.0),
+        clock=TickingClock(step=0.5),
+        sleep=lambda _seconds: None,
+    )
     settings = app.dialog(SETTINGS)
 
     # When the test waits for it to go away
@@ -1399,3 +1486,135 @@ def test_asking_about_a_dialog_that_is_open_says_so() -> None:
 
     # Then the answer is yes, so the question is worth asking in both directions
     assert up is True, "a dialog that is plainly on screen was reported absent"
+
+
+class TransientReadControl(RecordingControl):
+    """Test double: a control that disappears mid-read until attempt N."""
+
+    def __init__(self, succeeds_on_attempt: int) -> None:
+        super().__init__()
+        self._succeeds_on_attempt = succeeds_on_attempt
+        self.read_attempts = 0
+        self.check_attempts = 0
+        self.checked = True
+
+    def read_text(self) -> str:
+        self.read_attempts += 1
+        if self.read_attempts < self._succeeds_on_attempt:
+            raise ElementNotFound("control repainted between resolve and read")
+        return "settled"
+
+    def is_checked(self) -> bool:
+        self.check_attempts += 1
+        if self.check_attempts < self._succeeds_on_attempt:
+            raise ElementNotFound("control repainted between resolve and read")
+        return self.checked
+
+
+def test_read_text_retries_transient_element_not_found_within_implicit_wait() -> None:
+    control = TransientReadControl(succeeds_on_attempt=3)
+    element = UIElement(
+        NEW_TASK_BUTTON,
+        ChainThatFinds(control),
+        RetryPolicy(timeout=2.0, interval=0.0),
+        clock=TickingClock(step=0.5),
+        sleep=lambda _seconds: None,
+    )
+
+    assert element.read_text() == "settled"
+    assert control.read_attempts == 3
+
+
+def test_read_text_reports_deadline_when_read_keeps_failing() -> None:
+    control = TransientReadControl(succeeds_on_attempt=_NEVER)
+    element = UIElement(
+        NEW_TASK_BUTTON,
+        ChainThatFinds(control),
+        RetryPolicy(timeout=2.0, interval=0.0),
+        clock=TickingClock(step=0.5),
+        sleep=lambda _seconds: None,
+    )
+
+    with pytest.raises(ElementNotFound) as miss:
+        element.read_text()
+
+    assert "2.0s" in str(miss.value)
+
+
+def test_is_checked_retries_transient_element_not_found_within_implicit_wait() -> None:
+    control = TransientReadControl(succeeds_on_attempt=3)
+    element = UIElement(
+        Query(role=Role.CHECKBOX, name="Notify me"),
+        ChainThatFinds(control),
+        RetryPolicy(timeout=2.0, interval=0.0),
+        clock=TickingClock(step=0.5),
+        sleep=lambda _seconds: None,
+    )
+
+    assert element.is_checked() is True
+    assert control.check_attempts == 3
+
+
+def test_is_checked_reports_deadline_when_read_keeps_failing() -> None:
+    control = TransientReadControl(succeeds_on_attempt=_NEVER)
+    element = UIElement(
+        Query(role=Role.CHECKBOX, name="Notify me"),
+        ChainThatFinds(control),
+        RetryPolicy(timeout=2.0, interval=0.0),
+        clock=TickingClock(step=0.5),
+        sleep=lambda _seconds: None,
+    )
+
+    with pytest.raises(ElementNotFound) as miss:
+        element.is_checked()
+
+    assert "2.0s" in str(miss.value)
+
+
+def test_dialog_exposes_its_title_property() -> None:
+    window = FakeWindow(dialogs=[FakeDialog(SETTINGS, ChainThatNeverFinds())])
+    settings = _app_whose_window_is(window).dialog(SETTINGS)
+
+    assert settings.title == SETTINGS
+
+
+def test_dialog_wait_closed_returns_when_a_new_dialog_reuses_the_same_caption() -> None:
+    first = FakeDialog(SETTINGS, ChainThatNeverFinds(), runtime_id=(42, 1001))
+    second = FakeDialog(SETTINGS, ChainThatNeverFinds(), runtime_id=(42, 2002))
+    window = FakeWindow(dialogs=[first])
+    app = _app_whose_window_is(
+        window,
+        RetryPolicy(timeout=0.0, interval=0.0),
+        clock=TickingClock(step=0.5),
+        sleep=lambda _seconds: None,
+    )
+    step_one = app.dialog(SETTINGS)
+
+    window.replace_dialog(second)
+
+    step_one.wait_closed()
+    assert window.window_checks == [(42, 1001)]
+
+
+def test_a_dialog_can_address_and_dump_a_nested_child_dialog() -> None:
+    ok_button = RecordingControl()
+    browse = FakeDialog(
+        "Browse",
+        ChainThatFinds(ok_button),
+        controls=(_a_button("OK"),),
+    )
+    settings = FakeDialog(SETTINGS, ChainThatNeverFinds(), dialogs=[browse])
+    window = WindowWithControls(_a_button(NEW_TASK), dialogs=[settings])
+    app = _app_whose_window_is(window)
+
+    outer = app.dialog(SETTINGS)
+    assert outer.has_dialog("Browse") is True
+    assert outer.has_dialog("Missing", timeout=0.0) is False
+
+    nested = outer.dialog("Browse")
+    assert nested.title == "Browse"
+    nested.button("OK").click()
+    assert ok_button.clicks == 1
+    assert nested.dump().queries == (
+        'app.dialog("Settings").dialog("Browse").button("OK")',
+    )
