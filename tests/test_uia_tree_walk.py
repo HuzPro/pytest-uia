@@ -492,3 +492,25 @@ def test_the_captions_on_screen_leave_out_the_unnamed_the_hidden_and_the_nested(
     assert captions == ("Untitled - Notepad", WINFORMS_FIXTURE), (
         f"the point of the list is that every line in it would have worked: {captions}"
     )
+
+
+def test_visible_top_level_titles_skips_a_closing_desktop_window() -> None:
+    desktop = FakeControl(
+        "PaneControl",
+        "Desktop",
+        auto.ControlType.PaneControl,
+        children=(
+            FakeControl(
+                "WindowControl", "Untitled - Notepad", auto.ControlType.WindowControl
+            ),
+            ControlWhosePropertiesDied(),
+            FakeControl(
+                "WindowControl", WINFORMS_FIXTURE, auto.ControlType.WindowControl
+            ),
+        ),
+    )
+
+    assert visible_top_level_titles(desktop) == (
+        "Untitled - Notepad",
+        WINFORMS_FIXTURE,
+    )

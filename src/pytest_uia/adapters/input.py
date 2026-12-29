@@ -3,13 +3,15 @@
 Windows can silently drop injected input while another window holds the
 foreground, so every send checks the return value and raises `InputRefused`
 naming the foreground holder; the driver retries it inside the implicit wait.
-`ctypes.windll` is reached lazily so the module imports off Windows.
+`ctypes.WinDLL` is created lazily so the module imports off Windows.
 """
 
 from __future__ import annotations
 
 import ctypes
-from typing import Protocol
+import sys
+from functools import lru_cache
+from typing import Any, Protocol
 
 from pytest_uia.domain.errors import InputRefused
 
@@ -45,10 +47,15 @@ class CheckedPointer:
             raise InputRefused(self._why_windows_dropped_it())
 
     def _why_windows_dropped_it(self) -> str:
-        # A bare reason, not a sentence: the caller that owns the deadline
-        # prefixes it with how long it kept trying before giving up.
+        holder = self._mouse.foreground_holder()
+        if not holder or "cannot see" in holder or "locked" in holder:
+            return (
+                f"no interactive foreground window is reachable "
+                f"({holder or 'unknown'}); unlock the workstation or restore "
+                "an interactive desktop session"
+            )
         return (
-            f"the foreground is held by {self._mouse.foreground_holder()}, which "
+            f"the foreground is held by {holder}, which "
             "runs at a higher integrity level than this process, so Windows "
             "drops every event this process injects; close that window, stop "
             "the service behind it, or run the suite elevated"
@@ -130,11 +137,7 @@ def _button_event(flags: int) -> _InputEvent:
 
 
 def _foreground_window() -> int | None:
-    user32 = _user32()
-    # Without this, ctypes truncates a 64-bit handle to a C int and every
-    # question asked about the window afterwards is about a different one.
-    user32.GetForegroundWindow.restype = ctypes.c_void_p
-    return user32.GetForegroundWindow() or None
+    return _user32().GetForegroundWindow() or None
 
 
 def _class_name_of(window: int) -> str:
@@ -149,10 +152,14 @@ def _process_behind(window: int) -> int:
     return pid.value
 
 
-def _user32() -> ctypes.WinDLL:
-    # Resolved per call rather than at import: `ctypes.windll` does not exist
-    # off Windows, and this module still has to import there.
-    return ctypes.windll.user32
+@lru_cache(maxsize=1)
+def _user32() -> Any:
+    if sys.platform != "win32":
+        raise RuntimeError("Win32 mouse input is only available on Windows")
+    dll = ctypes.WinDLL("user32")
+    # Without an explicit restype ctypes truncates a 64-bit HWND to a C int.
+    dll.GetForegroundWindow.restype = ctypes.c_void_p
+    return dll
 
 
 WINDOWS_POINTER: PointerInput = CheckedPointer(Win32Mouse())

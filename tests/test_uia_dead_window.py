@@ -12,8 +12,15 @@ import sys
 import pytest
 from comtypes import COMError
 
-from pytest_uia.adapters.uia import UiaElement, UiaWindow
+from pytest_uia.adapters.uia import (
+    UiaElement,
+    UiaWindow,
+    _named_as,
+    _owned_and_on_screen,
+    _titled_and_on_screen,
+)
 from pytest_uia.domain.errors import ElementNotFound, WindowNotFound
+from pytest_uia.domain.name_match import ById, Exactly
 
 pytestmark = pytest.mark.skipif(
     sys.platform != "win32",
@@ -56,6 +63,10 @@ class DeadControl:
 
     @property
     def ControlType(self) -> int:
+        raise _the_provider_is_gone()
+
+    @property
+    def AutomationId(self) -> str:
         raise _the_provider_is_gone()
 
     @property
@@ -169,3 +180,36 @@ def test_closing_a_window_whose_application_has_exited_says_the_window_is_gone()
 
     # Then the session's teardown sees a domain error it can report, rather than
     # a COMError it has to guess the meaning of
+
+
+def test_checking_is_checked_on_a_dead_application_is_reported_as_a_miss() -> None:
+    element = _an_element_of_a_dead_application()
+
+    with pytest.raises(ElementNotFound):
+        element.is_checked()
+
+
+class LiveWindowStub:
+    """Test double: a visible or offscreen top-level window for scan predicates."""
+
+    def __init__(self, *, name: str, pid: int, offscreen: bool = False) -> None:
+        self.Name = name
+        self.ProcessId = pid
+        self.IsOffscreen = offscreen
+
+
+def test_desktop_scan_predicates_skip_dying_controls_raising_com_error() -> None:
+    dead = DeadControl()
+
+    assert _owned_and_on_screen(frozenset({1234}))(dead, 1) is False
+    assert _titled_and_on_screen("Fixture")(dead, 1) is False
+    assert _named_as(Exactly("New Task"))(dead, 1) is False
+    assert _named_as(ById("save-btn"))(dead, 1) is False
+
+
+def test_titled_window_predicate_ignores_offscreen_windows() -> None:
+    predicate = _titled_and_on_screen("Fixture")
+
+    assert predicate(LiveWindowStub(name="Fixture", pid=10, offscreen=False), 1) is True
+    assert predicate(LiveWindowStub(name="Fixture", pid=10, offscreen=True), 1) is False
+    assert predicate(LiveWindowStub(name="Other", pid=10, offscreen=False), 1) is False

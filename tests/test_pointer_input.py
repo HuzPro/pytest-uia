@@ -6,9 +6,13 @@ can stage on demand.
 
 from __future__ import annotations
 
+import ctypes
+import sys
+
 import pytest
 
-from pytest_uia.adapters.input import CheckedPointer
+from pytest_uia.adapters.input import CheckedPointer, _user32
+from pytest_uia.adapters.process_tree import _kernel32
 from pytest_uia.domain.errors import InputRefused
 
 _A_POINT_ON_A_BUTTON = (120, 340)
@@ -86,3 +90,26 @@ def test_a_refused_click_blames_the_window_that_is_holding_the_foreground() -> N
     assert "integrity" in reason, (
         f"the reader has to be told this is UIPI, not a broken click: {reason}"
     )
+
+
+def test_a_refused_click_with_no_visible_foreground_does_not_claim_higher_integrity() -> (
+    None
+):
+    pointer = CheckedPointer(
+        RefusingMouse(
+            "a window this process cannot see (the workstation may be locked)"
+        )
+    )
+
+    with pytest.raises(InputRefused) as refusal:
+        pointer.click(*_A_POINT_ON_A_BUTTON)
+
+    reason = str(refusal.value)
+    assert "locked" in reason
+    assert "higher integrity" not in reason
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="WinDLL is Windows-only")
+def test_win32_adapters_use_private_dll_handles_instead_of_global_windll() -> None:
+    assert _user32() is not ctypes.windll.user32
+    assert _kernel32() is not ctypes.windll.kernel32
