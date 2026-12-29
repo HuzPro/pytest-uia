@@ -211,12 +211,12 @@ window with a rich accessibility tree and one without.
   itself, and a `Dialog`-shaped scope over the popup menu.
 - **Wire the Tk 9.1 native path.** `tk-uia` detects a Tk that answers
   `WM_GETOBJECT` for itself, stands down and reports `NATIVE`; wiring the `tk
-  accessible` commands is its own roadmap item, blocked on Tk 9.1 being
-  installable. What that means *here* is a question nobody can answer yet: once
-  Tk carries a real provider the generic MSAA proxy is out of the picture, and
-  whether the trust rule then admits Tk automatically, or needs a check of its
-  own, has to be measured rather than predicted. It is on this list so that the
-  day Tk 9.1 can be installed, somebody looks.
+  accessible` commands is its own roadmap item, unblocked since Tk 9.1.0 came
+  out in September 2026. What that means *here* is a question nobody can
+  answer yet: once Tk carries a real provider the generic MSAA proxy is out of
+  the picture, and whether the trust rule then admits Tk automatically, or
+  needs a check of its own, has to be measured rather than predicted. No Python
+  bundles Tk 9.1 yet, so measuring it needs a Python built against it.
 - **Screenshot on failure.** Designed, specified, cut from v1 when click
   resilience turned out to matter more, and deferred again in 0.2 for the
   correctness work on what a click even *is*. `mss` is already a core

@@ -22,8 +22,8 @@ then:
 
 ```powershell
 git push origin main
-git tag -a v0.9.0 -m "0.9.0"
-git push origin v0.9.0
+git tag -a v0.9.1 -m "0.9.1"
+git push origin v0.9.1
 ```
 
 `gh run watch` shows the rest. Versions that reach PyPI are permanent;

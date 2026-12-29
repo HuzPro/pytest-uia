@@ -34,12 +34,13 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Software Development :: Testing",
     "Typing :: Typed",
 ]
 dependencies = [
     "pytest>=7.4",
-    "uiautomation>=2.0; sys_platform == 'win32'",
+    "uiautomation>=2.0.13; sys_platform == 'win32'",
     # Declared rather than inherited: the UIA adapter imports COMError from it
     # directly, and leaving it a transitive dependency of uiautomation makes
     # this package's own imports somebody else's decision.
@@ -54,13 +55,15 @@ dev = ["ruff==0.16.*", "mypy>=1.10"]
 # Windows' own OCR engine, reached through the pywinrt projections. `winsdk` is
 # not an option: it has no wheels for 3.13. These base packages do not depend on
 # each other, so every namespace the adapter touches has to be named here.
+# 3.2.1 is the last release for Python 3.10; 4.x is the first with 3.15 wheels.
+# Only the runtime is capped: each namespace package pins the runtime it needs.
 ocr = [
-    "winrt-runtime>=3.2,<4; sys_platform == 'win32'",
-    "winrt-Windows.Media.Ocr>=3.2,<4; sys_platform == 'win32'",
-    "winrt-Windows.Graphics.Imaging>=3.2,<4; sys_platform == 'win32'",
-    "winrt-Windows.Storage.Streams>=3.2,<4; sys_platform == 'win32'",
-    "winrt-Windows.Foundation>=3.2,<4; sys_platform == 'win32'",
-    "winrt-Windows.Foundation.Collections>=3.2,<4; sys_platform == 'win32'",
+    "winrt-runtime>=3.2.1,<5; sys_platform == 'win32'",
+    "winrt-Windows.Media.Ocr>=3.2.1; sys_platform == 'win32'",
+    "winrt-Windows.Graphics.Imaging>=3.2.1; sys_platform == 'win32'",
+    "winrt-Windows.Storage.Streams>=3.2.1; sys_platform == 'win32'",
+    "winrt-Windows.Foundation>=3.2.1; sys_platform == 'win32'",
+    "winrt-Windows.Foundation.Collections>=3.2.1; sys_platform == 'win32'",
 ]
 
 [project.entry-points.pytest11]

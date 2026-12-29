@@ -520,13 +520,13 @@ releases expose real UIA controls and patterns for both classic `tk` and `ttk`.
 
 And all of this is temporary, deliberately. **TIP 733 is Final for Tk 9.1**:
 `win/tkWinAccessibility.c` is merged, MSAA-based, with the same role mapping and the same
-`<Map>` registration, so a Tk 9.1 application is accessible with nothing added. Tk 9.1 is
-in beta, with stable expected around **September 2026**: but CPython 3.13 and 3.14 bundle
-Tk 8.6.15, CPython 3.15 bundles Tk 9.0.4, and neither carries any of it, so the earliest
-bundled accessible Tk is realistically **CPython 3.16**. `tk_uia.enable()` already detects
+`<Map>` registration, so a Tk 9.1 application is accessible with nothing added. Tk 9.1.0
+came out on **29 September 2026**, but CPython 3.13 and 3.14 bundle Tk 8.6.15 and CPython
+3.15 bundles Tk 9.0.4, and neither carries any of it, so the earliest bundled accessible
+Tk is realistically **CPython 3.16**. `tk_uia.enable()` already detects
 a Tk that answers for itself and stands down, and what pytest-uia does with such a window
 (whether the trust rule admits it automatically once the proxy is out of the picture) is
-an open question on the [ROADMAP](https://github.com/HuzPro/pytest-uia/blob/main/ROADMAP.md), unanswerable until Tk 9.1 is installable.
+an open question on the [ROADMAP](https://github.com/HuzPro/pytest-uia/blob/main/ROADMAP.md), because nobody has run it against Tk 9.1 yet.
 
 ## Limitations you should know before adopting this
 
@@ -753,7 +753,7 @@ windows with an accessibility tree and greater than `0` for the canvas. Passing 
 stopped being evidence the moment Tk became accessible, the old single spec went on
 passing under a parameter id that had become a lie.
 
-CI runs `pytest -m "not gui"` on {Ubuntu, Windows} × {3.10, 3.13, 3.14} (with `[ocr]`
+CI runs `pytest -m "not gui"` on {Ubuntu, Windows} × {3.10, 3.13, 3.14, 3.15} (with `[ocr]`
 installed on Windows), plus `ruff` and `mypy`. The gui suite is **local-only in v1**: it
 needs an interactive desktop it owns, and hosted runners are an unproven environment for
 foreground and input injection. Trialling it on a GitHub Windows runner is a roadmap item.
