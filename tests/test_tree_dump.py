@@ -199,7 +199,7 @@ def test_a_control_of_a_role_no_query_asks_for_says_no_query_reaches_it_instead_
     None
 ):
     # Given a window whose button sits inside a layout pane, which is a control
-    # type this plugin's three roles do not map onto
+    # type no role in this plugin maps onto
     walk = _a_walk_of(
         _a_window(WINFORMS_FIXTURE),
         _a_control("PaneControl", "the panel", depth=1),
@@ -797,9 +797,8 @@ def test_an_automation_id_is_shown_beside_the_name_and_never_offered_as_a_query(
     assert "id=4207" in lines[1], (
         f"an id the application set deliberately is worth reporting: {lines[1]}"
     )
-    # and the query is still by name: the search cannot use an automation id,
-    # and a WinForms id is HWND-derived and changes on every launch, so a dump
-    # that offered one would be handing out a test that passes today
+    # and the dump still offers the name query: WinForms ids are HWND-derived
+    # and change on every launch, so the dump never pins tests to `by_id()`
     assert lines[1].endswith('app.button("New Task")'), (
         f"the load-bearing column is the query, and the query is the name: {lines[1]}"
     )

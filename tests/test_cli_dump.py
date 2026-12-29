@@ -76,8 +76,8 @@ def test_the_command_line_prints_the_captions_on_screen_when_no_window_matches_t
     code = run(Request(title="Notepad"), screen)
 
     # Then it says so and lists what is there. Captions are matched exactly, so
-    # the overwhelmingly likely cause of a miss is a title that is nearly right
-    # , and "no such window" alone leaves the reader with nothing to correct
+    # the overwhelmingly likely cause of a miss is a title that is nearly
+    # right, and "no such window" alone leaves the reader with nothing to correct
     reported = capsys.readouterr().out
     assert "no visible top-level window titled 'Notepad'" in reported, (
         f"the caption that missed has to be quoted back: {reported}"

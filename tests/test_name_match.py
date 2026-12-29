@@ -50,9 +50,9 @@ class TestSubstringMatching:
 
 class TestQueryingByAutomationId:
     def test_renders_as_the_call_that_built_it(self) -> None:
-        query = Query(role=Role.TEXTBOX, name=by_id("date-time-edit"))
+        query = Query(role=Role.TEXTBOX, name=by_id("due-date"))
 
-        assert str(query) == "Textbox by_id('date-time-edit')"
+        assert str(query) == "Textbox by_id('due-date')"
 
     def test_two_queries_for_the_same_id_are_the_same_query(self) -> None:
         # Equality is what lets a spec assert on the query a locator was asked

@@ -7,7 +7,29 @@ into coordinates. Breadth of widget support comes second to that, and speed come
 a distant third: a gui suite is bounded by the application's own repaint, not by
 anything in here.
 
-## Unreleased
+## Shipped in v0.9
+
+Hardening, typing, and two quality-of-life wins that close the last dialog and
+trust-rule gaps.
+
+- **`--uia-trust-invoke={auto,always,never}`.** Escape hatch over the hardcoded
+  provider trust rule: `auto` is the default, `always` trusts every provider's
+  action patterns, and `never` drives every control through mouse and keyboard.
+  Reflected in both runtime actions and `app.dump()`'s `[mouse]` markers.
+- **Dialogs within dialogs, and runtime-id pinning.** `dialog()` and
+  `has_dialog()` moved onto `ElementSource` so `Dialog` supports nested child
+  dialogs, `Dialog.title` exposes its caption, and `Dialog` pins the opened
+  window by UIA `RuntimeId` so `wait_closed()` returns even when a next wizard
+  step immediately reuses the same caption. Nested `dialog.dump()` prints the
+  full `app.dialog("A").dialog("B")...` chain.
+- **Hardening and typing.** Radio-button `is_checked()` (`SelectionItemPattern`)
+  and `OcrElement.is_checked()`, value-bearing `read_text()`, safe `SendKeys`
+  brace escaping and empty-string guard, child-process cleanup on Windows
+  launcher shims, `App.close()` polite grace wait, `cwd=` on `gui.launch()`,
+  per-window/per-control `COMError` guards, `mypy` clean with `ById` on every
+  query method, and Python 3.14 + Windows `[ocr]` coverage in CI.
+
+## Shipped in v0.8
 
 Reaching into containers, loosened names, and the web vocabulary: the three
 that turn a provider-rich window with repeating captions (a data grid, an
@@ -134,13 +156,11 @@ an adapter that refuses to act on a pattern a provider only advertises, and a
 fixture set that makes it visible which link of the chain answered.
 
 - **`tk-uia`, a sibling project.** Tk is unnamed and mis-roled *by default*, and
-  an application can fix that for itself: one `enable(root)` annotates every
-  widget's MSAA name and role through `IAccPropServices`, which Windows bridges
-  into UI Automation. It is a separate package (MIT, zero runtime dependencies,
-  not published) because making a Tk app usable with a screen reader is a
+  an application can fix that for itself: one `enable(root)` gives every widget
+  an accessible name and role. It is a separate package (MIT, zero runtime
+  dependencies) because making a Tk app usable with a screen reader is a
   broader problem than making it testable. Nothing shipped here imports it: only
-  the Tk fixture app does, and the specs that drive that app skip when it is
-  absent.
+  the Tk fixture apps do, and the specs that drive them skip when it is absent.
 - **The untrusted-provider rule.** An action pattern served by the generic MSAA
   proxy is not attempted at all: `Invoke` and `SetValue` there succeed and reach
   nothing, so the mouse and keyboard do the work instead. Reads stay ungated.
@@ -176,21 +196,6 @@ window with a rich accessibility tree and one without.
   test that could not find a control. It is the same shape as screenshot on
   failure, below, and wants the same `--uia-*-dir` plumbing, so they get done
   together or not at all.
-- **Dialogs within dialogs, and pinning a dialog to the window it opened as.**
-  `App.dialog` addresses a child of the main window; a `Browse…` sheet opened
-  from a wizard step is a child of *that* step, and reaching it means `Dialog`
-  growing the same call. Not built because nothing has needed it yet, and
-  because a dialog's scope already includes its own children, so the ambiguity
-  only returns when two nested windows reuse a caption. Which is exactly where
-  the second half of this item bites: `Dialog` remembers its *caption*, not the
-  window it was handed, so `wait_closed` re-searches by name and a second
-  window reusing that caption would keep it waiting forever, and `dialog_titled`
-  searches at any depth and so could answer with a grandchild. Pinning the
-  window by its UIA runtime id at `App.dialog` time fixes both, and it belongs
-  here rather than on its own: for one dialog over one main window the current
-  behaviour is right, and it is nesting that turns the edge case into the
-  ordinary case. Doing them together also avoids growing the `Window` port
-  twice.
 - **The shell as a queryable surface: tray icons and their menus.** The whole
   journey is provider calls, no synthetic input anywhere: `InvokePattern` on
   Explorer's tray button is a left click, `IUIAutomationElement3::
@@ -212,15 +217,6 @@ window with a rich accessibility tree and one without.
   whether the trust rule then admits Tk automatically, or needs a check of its
   own, has to be measured rather than predicted. It is on this list so that the
   day Tk 9.1 can be installed, somebody looks.
-- **`--uia-trust-invoke={auto,always,never}`.** The rule that decides whether a
-  provider's action patterns can be believed is a hardcoded set of framework
-  ids, and overriding it means editing the package. It will be wrong in one
-  direction or the other eventually, a toolkit that honours `Invoke` and is not
-  on the list, or a proxied control whose `Invoke` really does reach its
-  application, and an escape hatch is cheaper than a release. `auto` is what
-  ships today; `never` is a suite that would rather click everything than risk a
-  silent no-op; `always` is somebody who has measured their own app and knows
-  better.
 - **Screenshot on failure.** Designed, specified, cut from v1 when click
   resilience turned out to matter more, and deferred again in 0.2 for the
   correctness work on what a click even *is*. `mss` is already a core
@@ -245,12 +241,11 @@ window with a rich accessibility tree and one without.
 These are deliberate omissions, not oversights. Each would be a reasonable
 addition later; none is missing by accident.
 
-- **Widgets:** what is inside a *Tk* list, tree or menu. Where a provider
-  exposes rows and links they are ordinary queries now (`list_item`,
-  `tree_item` and kin, scoped or not); Tk's rows live behind MSAA's
-  `IAccessible` child-id model, which is a COM server and a different piece
-  of work, so `app.listbox(...)` there finds the list and says nothing about
-  what is in it.
+- **Widgets:** what is inside a bare or annotation-only Tk list, tree or menu.
+  Where a provider exposes rows and links (WinForms, WPF, Chromium, and
+  provider-backed `tk-uia`) they are ordinary queries (`list_item`, `tree_item`
+  and kin, scoped or not); under bare or annotation-only Tk, `app.listbox(...)`
+  finds the list and says nothing about what is in it.
 - **Interactions:** drag-and-drop, right-click, double-click, keyboard chords,
   free scrolling. `scroll_into_view` ships the half a provider can do; panning
   a container to *materialise* virtualised rows means a locator that acts in

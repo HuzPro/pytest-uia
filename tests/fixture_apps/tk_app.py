@@ -204,8 +204,8 @@ def _accessibility_switched_on(root: tk.Tk) -> None:
 
 def _the_things_no_widget_can_say_for_itself(widgets: Widgets) -> None:
     # An entry has no `-text` to be named from, and a name invented from its Tk
-    # path would be worse than no name at all, so this is the application's job
-    # , exactly as the WinForms fixture sets `AccessibleName` on its own
+    # path would be worse than no name at all, so this is the application's
+    # job, exactly as the WinForms fixture sets `AccessibleName` on its own
     # textbox, and for exactly the same reason.
     tk_uia.set_acc_name(widgets.title_entry, TITLE)
     # A name and a value are different properties, and neither follows the

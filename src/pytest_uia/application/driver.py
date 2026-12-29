@@ -223,7 +223,7 @@ class UIElement(ElementQueries):
     where the implicit wait lives, and the only place it lives.
 
     Carries the query vocabulary itself, scoped to its own inside: the element
-    `app.group("record 23256").text("1m 8s")` means is searched for under the
+    `app.group("Task 1").text("Due today")` means is searched for under the
     row, resolved fresh alongside it on every look.
     """
 

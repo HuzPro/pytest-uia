@@ -130,22 +130,22 @@ class ContainerWithContents:
         return self._contents
 
 
-THE_ROW = Query(role=Role.GROUP, name="record 23256")
-THE_DURATION = Query(role=Role.TEXT, name="1m 8s")
+THE_ROW = Query(role=Role.GROUP, name="Task 1")
+THE_DUE_LABEL = Query(role=Role.TEXT, name="Due today")
 
 
 def test_a_scoped_query_is_answered_from_inside_the_element_enclosing_it() -> None:
-    # Given a window holding a named row, and a duration inside that row
-    duration = object()
-    row = ContainerWithContents(StubLocator(duration))
+    # Given a window holding a named row, and a label inside that row
+    label = object()
+    row = ContainerWithContents(StubLocator(label))
     scoped = ScopedLocator(StubLocator(row), THE_ROW)
 
-    # When the duration is asked for through the scope
-    found = scoped.find(THE_DURATION)
+    # When the label is asked for through the scope
+    found = scoped.find(THE_DUE_LABEL)
 
     # Then it was answered from the row's own inside, so the same words
     # painted twenty rows further down can never answer instead
-    assert found is duration
+    assert found is label
 
 
 def test_a_scoped_query_misses_when_the_enclosing_element_is_missing() -> None:
@@ -154,11 +154,11 @@ def test_a_scoped_query_misses_when_the_enclosing_element_is_missing() -> None:
 
     # When something inside it is asked for
     with pytest.raises(ElementNotFound) as miss:
-        scoped.find(THE_DURATION)
+        scoped.find(THE_DUE_LABEL)
 
     # Then the failure blames the enclosure, not the thing inside it: whoever
     # reads it needs to know which of the two names to go looking for
-    assert "record 23256" in str(miss.value), (
+    assert "Task 1" in str(miss.value), (
         f"the missing ancestor is the first suspect and has to be named: {miss.value}"
     )
 
@@ -170,12 +170,12 @@ def test_a_scoped_query_misses_when_nothing_inside_the_element_matches() -> None
 
     # When the absent thing is asked for through the scope
     with pytest.raises(ElementNotFound) as miss:
-        scoped.find(THE_DURATION)
+        scoped.find(THE_DUE_LABEL)
 
     # Then the failure says the search happened inside the enclosure, because
     # "not found" alone reads as "not in the window", which is not what was
     # looked at
-    assert "inside" in str(miss.value) and "record 23256" in str(miss.value), (
+    assert "inside" in str(miss.value) and "Task 1" in str(miss.value), (
         f"a scoped miss has to say where it looked: {miss.value}"
     )
 

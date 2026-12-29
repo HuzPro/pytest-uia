@@ -314,7 +314,7 @@ def test_an_id_query_is_declined_by_the_pixel_link_before_any_screen_grab() -> N
 
     # When the pixel link is asked for it
     with pytest.raises(ElementNotFound) as miss:
-        locator.find(Query(role=Role.TEXTBOX, name=by_id("date-time-edit")))
+        locator.find(Query(role=Role.TEXTBOX, name=by_id("due-date")))
 
     # Then it declined without stealing the foreground for a photograph that
     # could never carry an id

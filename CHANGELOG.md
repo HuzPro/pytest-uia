@@ -1,5 +1,58 @@
 # Changelog
 
+## 0.9.0 - 2026-12-29
+
+Hardening fixes across element reads, keyboard typing, Windows process teardown,
+desktop scans, tree dumps, and static typing, plus `--uia-trust-invoke`, nested
+dialogs, and dialog runtime-id pinning.
+
+- **`--uia-trust-invoke={auto,always,never}`.** Overrides when UIA action
+  patterns (`Invoke`, `Toggle`, `Select`, `SetValue`) are trusted over mouse
+  and keyboard input, threaded through `session_on_this_desktop`, `UiaDesktop`,
+  `UiaWindow`, `UiaLocator`, `UiaElement.contents()`, `walk()`, and
+  `dialog_titled()`.
+- **Nested dialogs and RuntimeId pinning.** Moved `dialog()` and `has_dialog()`
+  onto `ElementSource` so `Dialog` supports nested child dialogs, added
+  `Dialog.title`, pinned `Dialog` by UIA `RuntimeId` so `wait_closed()` checks
+  `has_window(runtime_id)` instead of re-searching by caption (fixing hangs
+  when a subsequent step reuses the same title), and updated `dialog.dump()` to
+  print nested `app.dialog("A").dialog("B")...` queries.
+- **`is_checked()` for radio buttons and OCR.** Added `is_checked()` to the
+  `Element` protocol and `OcrElement` (`False`), and made `UiaElement.is_checked()`
+  fall back to `SelectionItemPattern.IsSelected` when `TogglePattern` is absent.
+- **`read_text()` for value-bearing controls and `None` guard.** Extended
+  `ValuePattern` reads to `EditControl`, `ProgressBarControl`, `SpinnerControl`,
+  and `ComboBoxControl` while keeping labels and buttons on `Name`, and coerced
+  `None` values to `""`.
+- **Keyboard fallback safety in `UiaElement.type_text()`.** Early-returns on
+  empty strings before calling `SendKeys("")` (preventing `IndexError`) and
+  escapes `{` as `{{}` and `}` as `{}}` so literal braces and JSON strings
+  never crash or fire special keys.
+- **Windows child-process cleanup, polite close wait, and `cwd=` on `launch()`.**
+  `AppProcess.terminate()` short-circuits cleanly when the process and its
+  descendants are already gone and snapshots `process_family(pid)` before rung 1
+  so launcher shims (such as venv `python.exe`) cannot leak child GUI processes.
+  `App.close()` waits briefly after `WindowPattern.Close()` before escalating,
+  and `GuiSession.launch()` accepts `cwd: Path | None = None`.
+- **Desktop scan and read resilience.** Per-window and per-control `COMError`
+  guards in `resolve_main_window`, `resolve_window_titled`,
+  `visible_top_level_titles`, and `_named_as`, plus `not control.IsOffscreen`
+  filtering in `resolve_window_titled`. Wrapped `UIElement.read_text()` and
+  `UIElement.is_checked()` in `_within_the_implicit_wait`, and added injectable
+  `clock`/`sleep` to `ElementSource`, `App`, and `Dialog`.
+- **Tree dump and adapter edge cases.** Escaped control names with
+  `json.dumps(..., ensure_ascii=False)`, handled empty `Dump(nodes=())`,
+  preserved root classification when `root.readable is False`, marked duplicate
+  child-window captions ambiguous, and used `dialog.dump(...)` in dialog
+  truncation notices. Added zero-area OCR guard, empty-rect mouse guard,
+  accurate `ScrollIntoView` refusal and locked-workstation `InputRefused`
+  messages, `WindowNotFound` deadlines in `launch()`/`attach()`, CLI `dump()`
+  `WindowNotFound` handling, and private `ctypes.WinDLL` handles.
+- **PEP 561 typing, CI, and docs.** Added `ById` to all 25 `ElementQueries`
+  methods, resolved all `mypy` errors across Python 3.10+ and Linux/Windows,
+  added `mypy`, Python 3.14, and Windows `[ocr]` test coverage to CI, updated
+  publish workflow actions to v7, and refreshed documentation.
+
 ## 0.8.0 - 2026-07-29
 
 The three features that make a big, decorated, provider-rich window (a data
@@ -8,7 +61,7 @@ that will not sit still, and ask for the kinds of control the web vocabulary
 projects into the tree.
 
 - **Container-scoped queries.** Every element now carries the whole query
-  vocabulary, meaning "inside me": `app.group("record 23256").text("1m 8s")`
+  vocabulary, meaning "inside me": `app.group("Task 1").text("Due today")`
   is that text inside that row, where the same words twenty rows down can
   never answer instead. Both links are resolved fresh on every look, inside
   one implicit wait, so a repaint between polls invalidates nothing. A scoped
@@ -33,7 +86,7 @@ projects into the tree.
   that caveat is unchanged.
 
 - **`by_id()`.** A query can match on the AutomationId instead of the name:
-  `app.textbox(by_id("date-time-edit"))`. Worth using exactly where an
+  `app.textbox(by_id("due-date"))`. Worth using exactly where an
   application sets one deliberately, a WPF `x:Name`, a web page's DOM id
   (Chromium carries those into the tree), or `tk_uia.set_automation_id`;
   WinForms derives ids from window handles, differently on every launch, and
@@ -217,8 +270,8 @@ they already have.
   (`FrameworkId` is empty, so the generic MSAA proxy speaks for it) and its
   `Invoke` works perfectly. A dump that told users their application was
   broken would be worse than no dump, so the marker and its legend are worded
-  as this plugin's own rule and the legend appears only where the marker does
- , a distinction the end-to-end run caught, since folding the chrome away had
+  as this plugin's own rule and the legend appears only where the marker does,
+  a distinction the end-to-end run caught, since folding the chrome away had
   been leaving four lines of explanation under a WinForms tree with no
   `[mouse]` anywhere in it. `[offscreen]` marks a control that is in the tree
   with no pixels, which is what `wait_visible()` exists for.
@@ -233,8 +286,8 @@ they already have.
 
 - **The dump takes no input and steals no foreground.** It reads properties;
   it never clicks, types, brings a window forward or photographs the screen.
-  So it keeps working while Windows is refusing this process's synthetic input
- , which is exactly the situation in which somebody most needs to know what
+  So it keeps working while Windows is refusing this process's synthetic input,
+  which is exactly the situation in which somebody most needs to know what
   their controls are called. Its own gui specs are immune to the skip the rest
   of the gui suite needs.
 

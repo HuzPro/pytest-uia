@@ -21,7 +21,7 @@ from pytest_uia.domain.errors import (
     StillOffscreen,
     TextNeverSettled,
 )
-from pytest_uia.domain.name_match import containing
+from pytest_uia.domain.name_match import by_id, containing
 from pytest_uia.domain.query import Query, Role
 from pytest_uia.domain.tree import DumpLimits, TreeNode, Walk
 from pytest_uia.domain.waiting import RetryPolicy
@@ -466,12 +466,12 @@ def test_a_query_scoped_inside_another_element_is_answered_from_its_inside() -> 
     app = _app_looking_things_up_in(window_wide)
 
     # When the test clicks the button through the row
-    app.group("record 23256").button("Edit").click()
+    app.group("Task 1").button("Edit").click()
 
     # Then the window-wide search was asked only for the row, and the button
     # was asked for inside it, where a same-named button twenty rows down can
     # never answer instead
-    assert window_wide.queries == [Query(role=Role.GROUP, name="record 23256")]
+    assert window_wide.queries == [Query(role=Role.GROUP, name="Task 1")]
     assert inside_the_row.queries == [Query(role=Role.BUTTON, name="Edit")]
 
 
@@ -483,7 +483,7 @@ def test_a_scoped_click_lands_once_the_enclosing_row_has_been_painted() -> None:
     app = _app_looking_things_up_in(window_wide, policy=_NO_PAUSE)
 
     # When the test clicks through it
-    app.group("record 23256").button("Edit").click()
+    app.group("Task 1").button("Edit").click()
 
     # Then the whole path was resolved again on each look, inside one implicit
     # wait: the row's absence was retried, never cached, and the click landed
@@ -570,6 +570,15 @@ def test_a_loosened_name_travels_through_to_the_locator_as_itself() -> None:
     # Then the query carried the matcher itself: which names it accepts is the
     # domain's decision, not something a locator re-derives
     assert chain.queries == [Query(role=Role.TEXT, name=containing("Inbox"))]
+
+
+def test_an_automation_id_query_travels_through_element_queries() -> None:
+    chain = ChainThatFinds(RecordingControl())
+    app = _app_looking_things_up_in(chain)
+
+    app.textbox(by_id("due-date")).exists()
+
+    assert chain.queries == [Query(role=Role.TEXTBOX, name=by_id("due-date"))]
 
 
 # Every role a test can ask for: the enum member, the control type the UIA

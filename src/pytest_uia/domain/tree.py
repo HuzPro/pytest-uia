@@ -21,8 +21,8 @@ class TreeNode:
     name: str
     depth: int
     role: Role | None = None
-    # Shown, never queried: a WinForms control's id is HWND-derived and
-    # different on every launch.
+    # Queryable with `by_id()` where set deliberately; WinForms ids are
+    # HWND-derived and change on every launch.
     automation_id: str = ""
     # What pytest-uia will *do* with it, never what its provider advertises.
     driven_by_the_mouse: bool = False

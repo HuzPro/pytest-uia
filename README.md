@@ -1,5 +1,6 @@
 # pytest-uia
 
+[![PyPI](https://img.shields.io/pypi/v/pytest-uia.svg)](https://pypi.org/project/pytest-uia/)
 [![tests](https://github.com/HuzPro/pytest-uia/actions/workflows/tests.yml/badge.svg)](https://github.com/HuzPro/pytest-uia/actions/workflows/tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/HuzPro/pytest-uia/blob/main/LICENSE)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -26,7 +27,7 @@ that list; it is not any more, and
 | The app under test is a web page, or is Electron-in-a-browser | **Playwright / Selenium.** They own that surface completely; UIA reaches Chromium's tree, but through a far worse API than the DevTools protocol. |
 | Cross-platform: the same suite has to run on macOS or Linux | **SikuliX** or **Airtest**. This is Windows-only and will stay that way. |
 | Games, video, custom OpenGL/canvas, nothing is a control anywhere | **SikuliX** or **Airtest**. Image matching is the right tool when there is genuinely no structure to query; pytest-uia's OCR fallback reads *text*, not arbitrary imagery. |
-| You need drag-and-drop, right-click, double-click, scrolling, or menus driven open | **pywinauto**, today. Those are all v1 non-goals here, see [ROADMAP](https://github.com/HuzPro/pytest-uia/blob/main/ROADMAP.md). |
+| You need drag-and-drop, right-click, double-click, free scrolling/panning, or menus driven open | **pywinauto**, today. Realized items can be brought on screen with `scroll_into_view()`; free scrolling and the rest are v1 non-goals here, see [ROADMAP](https://github.com/HuzPro/pytest-uia/blob/main/ROADMAP.md). |
 | You want raw coordinate control and nothing else | **PyAutoGUI.** It is 200 lines of what you want and no opinion at all. |
 | A mature, broad Windows automation library with years of edge cases handled | **pywinauto.** It is the incumbent for a reason. pytest-uia is a small, opinionated *pytest plugin*, not a replacement for it. |
 | Native Win32/WinForms/WPF/Electron desktop app, and you want acceptance tests that read like the acceptance criteria | **pytest-uia.** |
@@ -66,8 +67,8 @@ the plugin, so `-m "not gui"` works with no ini changes, and `--strict-markers` 
 complain.
 
 `todo_app.py` above stands for *your* application. To run something real before you have
-one, point it at a fixture app from this repo, they are the same three windows the
-suite here drives:
+one, point it at a fixture app from this repo (the same five fixture windows the
+suite here drives):
 
 ```python
 import sys
@@ -104,30 +105,31 @@ is using. A launched one always is.
 
 | Call | What it does |
 |---|---|
-| `gui.launch(command, ready_timeout=30.0)` | Start a command, block until it owns a visible window, return an `App`. |
+| `gui.launch(command, cwd=None, ready_timeout=30.0)` | Start a command (optionally in `cwd`), block until it owns a visible window, return an `App`. |
 | `gui.attach(title=..., timeout=10.0)` | Take a handle on a window already on screen, by its caption. |
 | `app.button(name)` / `app.textbox(name)` / `app.text(value)` | An element, resolved lazily and re-resolved on every interaction. |
 | `app.tab(name)` | One tab of a notebook; `click()` selects it. A notebook unmaps every page but the open one, so this is what a test reaches before anything behind it. |
 | `app.checkbox` / `radio` / `slider` / `spinbox` / `combobox` / `listbox` / `tree` / `progressbar` / `scrollbar` / `group` / `image` / `split_button` / `separator` / `thumb` / `tab_strip` | The rest of the controls, one call each. |
-| `app.list_item` / `tree_item` / `menu_item` / `data_item` / `hyperlink` / `document` | Rows, links and menus, where the provider exposes them: WinForms, WPF, Chromium and so every Electron window. Tk's rows are not in the tree, see the caveats. |
+| `app.list_item` / `tree_item` / `menu_item` / `data_item` / `hyperlink` / `document` | Rows, links and menus, where the provider exposes them: WinForms, WPF, Chromium (Electron), and provider-backed `tk-uia`. Bare Tk and annotation-only `tk-uia` do not expose rows in the tree. |
 | `app.button(containing("Task"))` / `app.text(matching(r"Inbox \(\d+\)"))` | Loosened name matching for one query: a case-sensitive fragment, or a pattern the whole name has to satisfy. Both are exported from the package. |
-| `app.textbox(by_id("date-time-edit"))` | Match on the AutomationId instead of the name, for the ids applications set deliberately. See [the dump's `id=` note](#what-the-dump-will-not-do). |
+| `app.textbox(by_id("due-date"))` | Match on the AutomationId instead of the name, for the ids applications set deliberately. See [the dump's `id=` note](#what-the-dump-will-not-do). |
 | `element.scroll_into_view(timeout=None)` | Ask the provider to put the element's pixels on screen, then return itself so a call can follow. A provider call, never the mouse wheel. |
-| `app.group("record 23256").text("1m 8s")` | Every query, scoped to the inside of the element another query finds. Both links re-resolve on every look, so `app.listbox("Tasks").list_item("file the report")` survives any repaint. |
-| `element.is_checked()` | Whether a checkbox or radio button is on. A read, so it works through the MSAA proxy that cannot be *driven*. Anything with no toggle state answers `False`. |
+| `app.group("Task 1").text("Due today")` | Every query, scoped to the inside of the element another query finds. Both links re-resolve on every look, so `app.listbox("Tasks").list_item("file the report")` survives any repaint. |
+| `element.is_checked()` | Whether a checkbox or radio button is on (checks `TogglePattern`, then `SelectionItemPattern`). A read, so it works through the MSAA proxy that cannot be *driven*. Anything with neither pattern (including OCR) answers `False`. |
 | `element.click()` / `.type_text(s)` / `.read_text()` | Act on it, or read it. |
 | `element.exists(timeout=None)` | `True`/`False` instead of an exception, for both directions of assertion. Two things still raise through it, see [what `exists()` does not absorb](#what-exists-does-not-absorb). |
 | `element.wait_visible(timeout=None)` | Block until it is actually painted, then return itself so a call can follow. |
 | `element.wait_until_text_is(expected, timeout=None)` | Block until it reads exactly `expected`, then return itself so a call can follow. |
-| `app.dialog(title, timeout=None)` | Wait for a child window and return a `Dialog` whose queries stop at that window's edge. |
-| `dialog.button(name)` / `.textbox(name)` / … | Every query an `App` has, answered inside the dialog only. |
-| `dialog.wait_closed(timeout=None)` | Block until the application has taken the dialog off screen. |
-| `app.has_dialog(title, timeout=None)` | `True`/`False` instead of an exception, the way `element.exists()` is. |
+| `app.dialog(title, timeout=None)` / `dialog.dialog(title, timeout=None)` | Wait for a child window (including nested dialogs) and return a `Dialog` whose queries stop at that window's edge. |
+| `dialog.button(name)` / `.textbox(name)` / `.title` / ... | Every query an `App` has, answered inside the dialog only, plus its caption. |
+| `dialog.wait_closed(timeout=None)` | Block until the application has taken this dialog instance (pinned by UIA runtime id) off screen. |
+| `app.has_dialog(title, timeout=None)` / `dialog.has_dialog(title, timeout=None)` | `True`/`False` instead of an exception, the way `element.exists()` is. |
 | `app.close()` / `app.pid` / `app.title` | End it, or ask about it. |
 | `app.dump()` / `dialog.dump()` | Every control in that window, each with the query that would find it. Returns a `Dump`: `str()` for the tree, `.queries` for the same list as data, `.with_window_chrome()` to unfold the title bar. Takes no input and steals no foreground. |
 | `app.dump(limits=DumpLimits(max_nodes=5000, budget=30.0))` | Raise the node cap or the wall-clock budget when the dump says it stopped early. |
 | `python -m pytest_uia --title "..."` | The same dump from a terminal, against a window already on screen, no test needed. `--all`, `--max-nodes`, `--budget`, `--attach-timeout`. |
 | `--uia-timeout SECONDS` | The implicit wait every lookup inherits. Default 5 s; any call can override it with `timeout=`. |
+| `--uia-trust-invoke={auto,always,never}` | Whether to trust UIA action patterns (`Invoke`, `Toggle`, `Select`, `SetValue`) over mouse/keyboard. Default `auto`. |
 
 Names are matched **exactly** by default. `containing("Inbox")` and
 `matching(r"Inbox \(\d+\)")` loosen one query where an application decorates its
@@ -201,6 +203,10 @@ the application has nothing on screen at all, a different first suspect), and on
 will not go away raises **`DialogStillOpen`** from `wait_closed()`. Both messages name
 the caption, where it was looked for, and how long. Both are exported, as is `Dialog`.
 
+Nested dialogs work the same way through `dialog.dialog(...)` and `dialog.has_dialog(...)`.
+Each `Dialog` pins the child window's UIA runtime id when opened, so `wait_closed()`
+returns even if a subsequent step immediately opens a new dialog with the same caption.
+
 ## Finding your control's name
 
 Every query here is a name and a role, so the first question anyone actually has is
@@ -247,8 +253,8 @@ the same call scoped to a child window.
 **It takes no input and steals no foreground.** The dump only reads properties: it never
 clicks, never types, never brings a window forward and never photographs the screen. So
 unlike everything on the pixel path, it keeps working while
-[Windows is refusing this process's synthetic input](#the-fallback-paths-depend-on-synthetic-mouse-input-and-that-can-be-refused)
-- which is exactly the situation in which you most want to know what your controls are
+[Windows is refusing this process's synthetic input](#the-fallback-paths-depend-on-synthetic-mouse-input-and-that-can-be-refused),
+which is exactly the situation in which you most want to know what your controls are
 called. It is also safe to point at an application somebody is using: `attach` never
 terminates what it attached to.
 
@@ -475,17 +481,17 @@ A `Toplevel` built long **after** that call is annotated too, `enable()` leaves 
 appear. Measured, and it is the reason [driving a dialog](#driving-a-dialog) needed no
 changes in the sibling at all.
 
-Note what did **not** have to change for that: `_CONTROL_TYPE_FOR_ROLE`, the three-line
-table mapping `button → ButtonControl`, `text → TextControl` and `textbox → EditControl`,
-is byte for byte what it was. Tk became drivable by fixing the *application*, not by
-loosening the locator, and loosening it was never the cheaper option, because it does
-not work: widening `text` to accept `PaneControl` would match every anonymous themed
-widget in the window, and those have no name to match on either.
+Note what did **not** have to change for that: `_CONTROL_TYPE_FOR_ROLE` (now covering 25
+roles) never loosened `text` to accept `PaneControl` just to accommodate Tk. Tk became
+drivable by fixing the *application*, not by loosening the *locator*, and loosening it
+was never the cheaper option, because it does not work: widening `text` to accept
+`PaneControl` would match every anonymous themed widget in the window, and those have no
+name to match on either.
 
-Classic `tk`, never `ttk`. Measured across all fifteen themed widget types, every one of
-them arrives as an anonymous `PaneControl` and `ttk.Button` has no `InvokePattern` at
-all, so the modern-looking toolkit is the worse starting point. `tk-uia` annotates both
-families; the advice stands anyway.
+Under bare Tk or annotation-only `tk-uia`, prefer classic `tk` over `ttk`: measured
+across all fifteen themed widget types, every bare `ttk` widget arrives as an anonymous
+`PaneControl` and `ttk.Button` has no `InvokePattern` at all. Provider-backed `tk-uia`
+releases expose real UIA controls and patterns for both classic `tk` and `ttk`.
 
 ### What it still costs
 
@@ -514,7 +520,7 @@ in beta, with stable expected around **September 2026**: but CPython 3.13 and 3.
 Tk 8.6.15, CPython 3.15 bundles Tk 9.0.4, and neither carries any of it, so the earliest
 bundled accessible Tk is realistically **CPython 3.16**. `tk_uia.enable()` already detects
 a Tk that answers for itself and stands down, and what pytest-uia does with such a window
-- whether the trust rule admits it automatically once the proxy is out of the picture, is
+(whether the trust rule admits it automatically once the proxy is out of the picture) is
 an open question on the [ROADMAP](https://github.com/HuzPro/pytest-uia/blob/main/ROADMAP.md), unanswerable until Tk 9.1 is installable.
 
 ## Limitations you should know before adopting this
@@ -551,8 +557,8 @@ is the cheapest-looking line in a suite and one of the most expensive. Nothing m
 so every poll walks the whole chain, and the pixel link at the end of it brings the
 window to the front and photographs it before it can say no. Measured against the
 WinForms fixture at the default 5 s implicit wait: **7 grabs in 5.25 s, roughly 0.78 s
-apart**, each one a foreground steal, because `uiautomation.SetActive()` sleeps half a
-second unconditionally, whatever happened.
+apart**, each one a foreground steal, because `uiautomation.SetActive()` defaults
+`waitTime=0.5` (`OPERATION_WAIT_TIME`) and sleeps that long on every call.
 
 This is a behaviour, not only a latency: for five seconds the window under test is
 repeatedly yanked in front of whatever else is on screen. Give assertions of absence a
@@ -567,10 +573,10 @@ about.
 While a window owned by a **higher-integrity process** holds the foreground, Windows'
 User Interface Privilege Isolation drops every input event a medium-integrity process
 injects: `SetCursorPos` returns 0, the cursor does not move, and `SendInput` inserts
-nothing. On the machine this was developed on, a SYSTEM-owned `GameInputServiceWindow`
-(from the `GameInputSvc` service) takes the foreground and holds it (for hours, on a
-bad day) and no medium-integrity process can displace it. `SetForegroundWindow`,
-`SwitchToThisWindow`, `BringWindowToTop` were all tried; none of them moves it.
+nothing. For example, a SYSTEM-owned `GameInputServiceWindow` (from the `GameInputSvc`
+service) can take and hold the foreground, and no medium-integrity process can displace
+it. `SetForegroundWindow`, `SwitchToThisWindow`, and `BringWindowToTop` all fail to
+move it.
 
 Throughout all of that, **UIA pattern calls, screen capture and OCR keep working
 perfectly.** Invoking a button through its accessibility pattern is a provider call, not
@@ -602,7 +608,7 @@ pytest-uia handles it honestly rather than silently:
   your application:
 
   ```
-  InputRefused: synthetic mouse input was refused for 5.0s; the foreground is held by
+  InputRefused: desktop input was refused for 5.0s; the foreground is held by
   'GameInputServiceWindow' (pid 6680), which runs at a higher integrity level than this
   process, so Windows drops every event this process injects; close that window, stop
   the service behind it, or run the suite elevated
@@ -630,8 +636,8 @@ lock the workstation (a locked session has no interactive desktop to inject into
 
 Driving a menu or a combobox *open*, drag-and-drop, right- and double-click, keyboard
 chords, free scrolling (`scroll_into_view` covers what a provider can do; wheel-style
-panning it cannot), dialogs opened from inside another dialog, image-diff assertions,
-OCR-targeted `type_text`, non-built-in OCR engines, non-Windows, elevated processes.
+panning it cannot), image-diff assertions, OCR-targeted `type_text`, non-built-in OCR
+engines, non-Windows, elevated processes.
 See [ROADMAP](https://github.com/HuzPro/pytest-uia/blob/main/ROADMAP.md) for what is deferred and what is refused outright.
 
 ## Launching apps that are really launchers
@@ -656,7 +662,7 @@ up: an exit only means anything when there is nothing on screen.
 
 ## Measured
 
-From the fixture apps in this repo, on a Windows 11 development machine:
+From the fixture apps in this repo:
 
 | | |
 |---|---|
@@ -664,7 +670,7 @@ From the fixture apps in this repo, on a Windows 11 development machine:
 | OCR recognition, first call in a process | 12.9–83 ms (WinRT engine creation) |
 | OCR accuracy on the canvas fixture | every word, every run, 12 pt Segoe UI, black on white |
 | UIA window readiness after launch | ~0.33 s |
-| Dominant cost of an OCR find | `uiautomation.SetActive()`'s unconditional `time.sleep(0.5)` |
+| Dominant cost of an OCR find | `uiautomation.SetActive()`'s default `waitTime=0.5` (`OPERATION_WAIT_TIME`) sleep |
 | One `exists()` that finds nothing, with `[ocr]` installed | 7 grabs in 5.25 s at the default implicit wait, 7 foreground steals, ~0.78 s apart |
 | Launch of a command that dies at once | 0.34 s to `LaunchFailed` |
 | A one-shot UIA miss under a real window | well under 1 s (a spec asserts this, to catch `uiautomation` retrying underneath) |
@@ -675,7 +681,7 @@ From the fixture apps in this repo, on a Windows 11 development machine:
 
 The recogniser is not the bottleneck, and by two orders of magnitude. Bringing the
 window to the front (so that the screen grab photographs the right application) is:
-`SetActive` sleeps half a second every time, whatever happened.
+`SetActive()` defaults `waitTime=0.5` and sleeps that long on every call.
 
 None of this is a benchmark against another tool. It is here so that nobody has to guess
 whether the OCR fallback is affordable. It is; the focus change in front of it is not.
@@ -696,43 +702,45 @@ pytest -q                          # everything
 
 ruff check src tests
 ruff format --check src tests
+mypy --ignore-missing-imports src/pytest_uia
 ```
 
-`tk-uia` is a **test-time** dependency and nothing more: it is what the Tk fixture app
-calls to give its own widgets names and roles, so it belongs to the fixture rather than
-to the plugin. Without it, every spec
-that drives the Tk fixture skips with `install tk-uia` rather than failing, the app
-would otherwise die during its own imports, and a skip that names the missing package
-beats a `LaunchFailed` that can only report the exit code it died on.
+`tk-uia` is a **test-time** dependency and nothing more: it is what the Tk fixture apps
+call to give their own widgets names and roles, so it belongs to the fixtures rather than
+to the plugin. Without it, every spec that drives a Tk fixture skips with
+`install tk-uia` rather than failing: the app would otherwise die during its own imports,
+and a skip that names the missing package beats a `LaunchFailed` that can only report
+the exit code it died on.
 
 **Two consequences of that being a skip rather than a failure.** A full run can go green
-with the entire Tk half unexercised, and only the skip count says so, so read it. And
-because nothing declares the dependency, nothing enforces the version either: the fixture
-app calls `bind_value_variable`, added in **tk-uia 0.2.0**, so an older sibling fails at
-that line instead of skipping cleanly.
+with the Tk specs unexercised, and only the skip count says so, so read it. And because
+nothing declares the dependency, nothing enforces the version either: the fixture apps
+use `tk-uia` APIs introduced in `0.2.0`+ (with provider-backed `0.8.0`+ releases driving
+all patterns without the mouse).
 
-The `gui` suite launches three fixture applications:
+The `gui` suite launches five fixture applications:
 
-- **`tests/fixture_apps/winforms_app.ps1`**: a WinForms form with the rich accessibility
-  tree it was born with, standing in for a well-behaved native app.
+- **`tests/fixture_apps/winforms_app.ps1`**: a WinForms form with a full accessibility
+  tree out of the box, standing in for a well-behaved native app.
 - **`tests/fixture_apps/tk_app.py`**: classic Tk widgets, made findable by
   `tk_uia.enable()`, plus the modal `Toplevel` (`transient()` + `grab_set()`) the
   dialog specs drive. Its `Confirm` shares a name with a `Confirm` on the main
   window on purpose: two controls answering one query is what makes "which window
-  did you mean" a question at all. It asserts that call returned `ANNOTATED` and exits if it did
-  not, because a version gate that mis-fired leaves every widget exactly as bare Tk
-  left it, and the specs would then be quietly measuring bare Tk. `enable()` names
-  what a widget can be named from; the app supplies the rest, which is the honest
-  shape of the work, the entry has no `-text` to infer a name from, and neither
-  its value nor the status line's text follows the widget on its own.
+  did you mean" a question at all. It rejects `Strategy.UNSUPPORTED` (accepting
+  both `ANNOTATED` and provider-backed `PROVIDED` strategies) so a version gate
+  that mis-fired cannot leave the specs quietly measuring bare Tk.
+- **`tests/fixture_apps/tk_notebook_app.py`**: a tabbed Tk notebook driven through
+  `app.tab(...)`.
+- **`tests/fixture_apps/tk_gallery_app.py`**: one of each widget role in a single
+  window, verifying role mapping and `is_checked()`.
 - **`tests/fixture_apps/tk_canvas_app.py`**: one `tk.Canvas` and `create_text`, exposing
   **zero** UIA children, deliberately never annotated. It is the only window left that
   the pixel path has to carry, and it exists so that OCR keeps real coverage.
 
-`tests/fixture_apps/legible.py` holds what the two Tk apps share: DPI awareness and the
+`tests/fixture_apps/legible.py` holds what the Tk apps share: DPI awareness and the
 12 pt black-on-white that keeps OCR's job honest.
 
-The same journey runs against all three, and
+The same journey runs against WinForms, annotated Tk, and the canvas fixture, and
 `tests/test_uia_hybrid_end_to_end.py` is the pair of specs that justifies the whole
 design. They assert **which link answered**, not merely that the journey passed: the
 pixel locator is wrapped in a counting decorator, and the count has to be `0` for both
@@ -740,10 +748,10 @@ windows with an accessibility tree and greater than `0` for the canvas. Passing 
 stopped being evidence the moment Tk became accessible, the old single spec went on
 passing under a parameter id that had become a lie.
 
-CI runs `pytest -m "not gui"` on {Ubuntu, Windows} × {3.10, 3.13}. The gui suite is
-**local-only in v1**: it needs an interactive desktop it owns, and hosted runners are an
-unproven environment for foreground and input injection. Trialling it on a GitHub
-Windows runner is a roadmap item.
+CI runs `pytest -m "not gui"` on {Ubuntu, Windows} × {3.10, 3.13, 3.14} (with `[ocr]`
+installed on Windows), plus `ruff` and `mypy`. The gui suite is **local-only in v1**: it
+needs an interactive desktop it owns, and hosted runners are an unproven environment for
+foreground and input injection. Trialling it on a GitHub Windows runner is a roadmap item.
 
 ### Layout
 
@@ -752,15 +760,17 @@ src/pytest_uia/
 ├── plugin.py        # the pytest11 entry point: re-exports from hooks, nothing else
 ├── hooks.py         # the ONLY module that imports pytest
 ├── __main__.py      # `python -m pytest_uia`: argparse over the same attach and dump
-├── domain/          # stdlib only (queries, the locator chain, waiting, the tree dump
-├── adapters/        # uiautomation, comtypes, WinRT, mss, ctypes) nothing leaks past here
+├── domain/          # stdlib only (queries, the locator chain, waiting, the tree dump)
+├── adapters/        # uiautomation, comtypes, WinRT, mss, ctypes; nothing leaks past here
 └── application/     # composes the two; imports pytest nowhere
 
 tests/fixture_apps/
-├── winforms_app.ps1  # a full accessibility tree, and always had one
-├── tk_app.py         # classic Tk + a modal dialog, named by `tk_uia.enable()`
-├── tk_canvas_app.py  # paint and nothing else: zero UIA children, never annotated
-└── legible.py        # the DPI awareness and 12 pt black-on-white both Tk apps share
+├── winforms_app.ps1    # a full accessibility tree, and always had one
+├── tk_app.py           # classic Tk + a modal dialog, enabled by `tk_uia.enable()`
+├── tk_notebook_app.py  # tabbed notebook fixture
+├── tk_gallery_app.py   # gallery of control roles
+├── tk_canvas_app.py    # paint and nothing else: zero UIA children, never annotated
+└── legible.py          # DPI awareness and 12 pt black-on-white shared by the Tk apps
 ```
 
 The layering is enforced by the Ubuntu CI lane: `domain/` and `application/` must import

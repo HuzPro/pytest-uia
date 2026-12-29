@@ -2,15 +2,13 @@
 
 The `gui` fixture a user gets comes from the installed plugin
 (:mod:`pytest_uia.hooks`) and is deliberately not redefined here. What this
-adds is the three fixture apps, each launched through the same session the
+adds is the five fixture apps, each launched through the same session the
 plugin hands out, so the specs below exercise the shipped wiring rather than a
 copy of it.
 
-The set is the point. WinForms exposes a full accessibility tree and always
-did; Tk exposes one because `tk_uia` annotates it; the canvas window exposes
-nothing at all, and is the only one left that the pixel path has to carry. The
-same journey has to run against all three, and it has to be visible which of
-them was answered out of the tree.
+WinForms exposes a full accessibility tree out of the box; the three Tk apps
+(`tk_app`, `tk_notebook_app`, `tk_gallery_app`) expose one through `tk_uia`;
+and the canvas window exposes nothing at all, carrying the pixel fallback.
 """
 
 from __future__ import annotations
@@ -134,7 +132,7 @@ def skipped_when_windows_refuses_synthetic_input() -> Iterator[None]:
     try:
         yield
     except InputRefused as refusal:
-        pytest.skip(f"Windows is refusing synthetic mouse input -- {refusal}")
+        pytest.skip(f"Windows is refusing desktop input -- {refusal}")
 
 
 @pytest.fixture
