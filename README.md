@@ -340,11 +340,16 @@ With the Tk fixture's `Settings` dialog open, both windows carry a button named
 ```
   WindowControl 'Settings'             app.dialog("Settings")
     ...
-      ButtonControl 'Confirm'          app.dialog("Settings").button("Confirm")  [mouse]
-      EditControl 'Folder'             app.dialog("Settings").textbox("Folder")  [mouse]
+      ButtonControl 'Confirm'          app.dialog("Settings").button("Confirm")
+      EditControl 'Folder'             app.dialog("Settings").textbox("Folder")
   ...
-    ButtonControl 'Confirm'            ambiguous: 2 controls answer app.button("Confirm")  [mouse]
+    ButtonControl 'Confirm'            ambiguous: 2 controls answer app.button("Confirm")
 ```
+
+With `tk-uia` serving a real UIA provider (`PROVIDED`), none of the application's
+controls carry `[mouse]`; only the folded Windows title-bar buttons still sit behind
+the generic MSAA proxy. On an older annotation-only `tk-uia`, those lines carry
+`[mouse]` because clicking falls back to the pointer.
 
 The unscoped call reaches both (a search runs over the main window's whole subtree, and
 the dialog is inside it) and the scoped one reaches exactly one. That is
