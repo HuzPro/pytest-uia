@@ -174,16 +174,23 @@ class GuiSession:
         return RetryPolicy(timeout=timeout, interval=self._policy.interval)
 
 
-def session_on_this_desktop(*, policy: RetryPolicy = DEFAULT_POLICY) -> GuiSession:
+def session_on_this_desktop(
+    *,
+    policy: RetryPolicy = DEFAULT_POLICY,
+    trust_invoke: str = "auto",
+) -> GuiSession:
     """Composition root: a session wired to the real Windows desktop.
 
     The UIA adapter is imported here rather than at module scope so that
     importing this package (which pytest does on every platform the moment the
     plugin is installed) never requires `uiautomation` to be present.
     """
-    from pytest_uia.adapters.uia import UiaDesktop
+    from pytest_uia.adapters.uia import UiaDesktop, provider_trust_for
 
-    return GuiSession(desktop=UiaDesktop(), policy=policy)
+    return GuiSession(
+        desktop=UiaDesktop(trust=provider_trust_for(trust_invoke)),
+        policy=policy,
+    )
 
 
 def _refuse_to_wait_for_a_command_that_is_already_over(

@@ -364,29 +364,29 @@ class UIElement(ElementQueries):
             ) from offscreen
 
 
-class Window(Protocol):
-    """The slice of a top-level window the driver depends on."""
+class WindowTree(Protocol):
+    """The one thing a dump needs of a window: the controls under it."""
+
+    def walk(self, limits: DumpLimits) -> Walk: ...
+
+
+class Window(WindowTree, Protocol):
+    """The slice of a top-level or child window the driver depends on."""
 
     @property
     def title(self) -> str: ...
+
+    @property
+    def runtime_id(self) -> tuple[int, ...]: ...
 
     @property
     def contents(self) -> Locator: ...
 
     def dialog_titled(self, title: str) -> Window: ...
 
+    def has_window(self, runtime_id: tuple[int, ...]) -> bool: ...
+
     def close(self) -> None: ...
-
-
-class WindowTree(Protocol):
-    """The one thing a dump needs of a window: the controls under it.
-
-    Deliberately not folded into `Window`. That port is also depended on by the
-    session, which has no business with a dump, and a dump has no business with
-    `close()`.
-    """
-
-    def walk(self, limits: DumpLimits) -> Walk: ...
 
 
 class RunningProcess(Protocol):
@@ -400,13 +400,17 @@ class RunningProcess(Protocol):
     def terminate(self) -> None: ...
 
 
+def _dialog_path(inside_the_dialog: str | tuple[str, ...]) -> tuple[str, ...]:
+    if isinstance(inside_the_dialog, str):
+        return (inside_the_dialog,) if inside_the_dialog else ()
+    return tuple(caption for caption in inside_the_dialog if caption)
+
+
 class ElementSource(ElementQueries):
     """The widgets of exactly one window, and the implicit wait they inherit.
 
-    Shared by App and Dialog so that `button`, `textbox` and `text` mean the
-    same thing in both. The only difference between the two is which window's
-    subtree their queries are answered from, and that difference is the whole
-    point of `App.dialog`.
+    Shared by App and Dialog so that `button`, `textbox`, `text`, `dialog`,
+    `has_dialog` and `dump` mean the same thing in both.
     """
 
     def __init__(
@@ -414,19 +418,41 @@ class ElementSource(ElementQueries):
         locator: Locator,
         policy: RetryPolicy = DEFAULT_POLICY,
         *,
-        tree: WindowTree,
-        inside_the_dialog: str = "",
+        window: Window,
+        inside_the_dialog: str | tuple[str, ...] = (),
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._locator = locator
         self._policy = policy
-        self._tree = tree
-        # The caption, not a rendered call: how a scope is spelled is the
-        # domain's business, and this layer has no quoting rules of its own.
-        self._inside_the_dialog = inside_the_dialog
+        self._window = window
+        self._inside_the_dialog = _dialog_path(inside_the_dialog)
         self._clock = clock
         self._sleep = sleep
+
+    def dialog(self, title: str, *, timeout: float | None = None) -> Dialog:
+        """Address a child window by its caption, and search only inside it."""
+        dialog_window = self._child_window_titled(
+            title, waiting_at_most(self._policy, timeout)
+        )
+        return Dialog(
+            dialog_window.contents,
+            title=title,
+            opened_over=self._window,
+            window=dialog_window,
+            inside_the_dialog=(*self._inside_the_dialog, title),
+            policy=self._policy,
+            clock=self._clock,
+            sleep=self._sleep,
+        )
+
+    def has_dialog(self, title: str, *, timeout: float | None = None) -> bool:
+        """Answer instead of raising, so a test can assert either way."""
+        try:
+            self.dialog(title, timeout=timeout)
+        except DialogNotFound:
+            return False
+        return True
 
     def dump(self, *, limits: DumpLimits = DEFAULT_LIMITS) -> Dump:
         """Every control in this window, and the query that would find each one.
@@ -436,8 +462,23 @@ class ElementSource(ElementQueries):
         message, or the command line.
         """
         return dump_of(
-            self._tree.walk(limits), inside_the_dialog=self._inside_the_dialog
+            self._window.walk(limits), inside_the_dialog=self._inside_the_dialog
         )
+
+    def _child_window_titled(self, title: str, policy: RetryPolicy) -> Window:
+        try:
+            return poll(
+                lambda: self._window.dialog_titled(title),
+                policy,
+                retry_on=DialogNotFound,
+                clock=self._clock,
+                sleep=self._sleep,
+            )
+        except DialogNotFound as never_opened:
+            raise DialogNotFound(
+                f"no dialog titled {title!r} opened within {policy.timeout}s; "
+                f"{never_opened}"
+            ) from never_opened
 
     def _element_for(
         self, role: Role, name: str | NameMatch, timeout: float | None
@@ -468,45 +509,8 @@ class App(ElementSource):
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        super().__init__(locator, policy, tree=window, clock=clock, sleep=sleep)
-        self._window = window
+        super().__init__(locator, policy, window=window, clock=clock, sleep=sleep)
         self._process = process
-
-    def dialog(self, title: str, *, timeout: float | None = None) -> Dialog:
-        """Address a child window by its caption, and search only inside it.
-
-        Scoped by searching from the dialog's own control rather than from the
-        main window: the main window's subtree *contains* the dialog, so a
-        query answered there reaches both windows' controls and returns
-        whichever the tree offers first, which is the whole ambiguity a wizard
-        reusing captions runs into.
-
-        Waited for, because a dialog opens on the application's own message
-        pump: the click that asks for one has returned long before the window
-        exists.
-        """
-        dialog_window = self._child_window_titled(
-            title, waiting_at_most(self._policy, timeout)
-        )
-        return Dialog(
-            dialog_window.contents,
-            title=title,
-            opened_over=self._window,
-            # The dialog's own window, never the one underneath: a dialog's
-            # dump has to cover exactly the subtree its own queries search.
-            tree=dialog_window,
-            policy=self._policy,
-            clock=self._clock,
-            sleep=self._sleep,
-        )
-
-    def has_dialog(self, title: str, *, timeout: float | None = None) -> bool:
-        """Answer instead of raising, so a test can assert either way."""
-        try:
-            self.dialog(title, timeout=timeout)
-        except DialogNotFound:
-            return False
-        return True
 
     @property
     def pid(self) -> int:
@@ -522,28 +526,7 @@ class App(ElementSource):
             self._process.wait_for_exit(_POLITE_CLOSE_GRACE_SECONDS)
         self._process.terminate()
 
-    def _child_window_titled(self, title: str, policy: RetryPolicy) -> Window:
-        try:
-            return poll(
-                lambda: self._window.dialog_titled(title),
-                policy,
-                retry_on=DialogNotFound,
-                clock=self._clock,
-                sleep=self._sleep,
-            )
-        except DialogNotFound as never_opened:
-            # The window that was searched knows where it looked; only this
-            # knows how long the test was willing to wait, and both belong in
-            # the report.
-            raise DialogNotFound(
-                f"no dialog titled {title!r} opened within {policy.timeout}s; "
-                f"{never_opened}"
-            ) from never_opened
-
     def _ask_the_window_to_close(self) -> bool:
-        # Best effort by design, and deliberately blind to what went wrong. A
-        # window whose provider has already died raises here, and that is
-        # precisely the run where the process behind it most needs killing.
         try:
             self._window.close()
         except Exception:  # noqa: BLE001
@@ -565,21 +548,30 @@ class Dialog(ElementSource):
         *,
         title: str,
         opened_over: Window,
-        tree: WindowTree,
+        window: Window,
+        inside_the_dialog: str | tuple[str, ...] = (),
         policy: RetryPolicy = DEFAULT_POLICY,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
+        path = _dialog_path(inside_the_dialog) or (title,)
         super().__init__(
             locator,
             policy,
-            tree=tree,
-            inside_the_dialog=title,
+            window=window,
+            inside_the_dialog=path,
             clock=clock,
             sleep=sleep,
         )
         self._title = title
         self._opened_over = opened_over
+        # Pinned at open time so wait_closed() distinguishes this instance from
+        # a later wizard step that reuses the same caption.
+        self._runtime_id = window.runtime_id
+
+    @property
+    def title(self) -> str:
+        return self._title
 
     def wait_closed(self, *, timeout: float | None = None) -> None:
         """Block until the application has taken this dialog off screen."""
@@ -596,12 +588,6 @@ class Dialog(ElementSource):
             raise DialogStillOpen(f"{lingering} after {policy.timeout}s") from lingering
 
     def _no_longer_on_screen(self) -> None:
-        # Asked of the window underneath rather than of the control this dialog
-        # was found through: a window that has been destroyed leaves a handle
-        # whose every property access fails, and "it raised" is not the same
-        # answer as "it is gone".
-        try:
-            self._opened_over.dialog_titled(self._title)
-        except DialogNotFound:
+        if not self._opened_over.has_window(self._runtime_id):
             return
         raise DialogStillOpen(f"dialog {self._title!r} is still on screen")

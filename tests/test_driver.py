@@ -217,16 +217,34 @@ def _a_textbox(name: str) -> TreeNode:
 class FakeDialog:
     """Test double: a child window with a search of its own inside it."""
 
+    _next_id = 100
+
     def __init__(
-        self, title: str, contents: object, *, controls: Sequence[TreeNode] = ()
+        self,
+        title: str,
+        contents: object,
+        *,
+        controls: Sequence[TreeNode] = (),
+        dialogs: Sequence[FakeDialog] = (),
+        runtime_id: tuple[int, ...] | None = None,
     ) -> None:
         self.title = title
         self.contents = contents
         self.closes = 0
         self._controls = tuple(controls)
+        self._dialogs = {dialog.title: dialog for dialog in dialogs}
+        if runtime_id is None:
+            FakeDialog._next_id += 1
+            runtime_id = (42, FakeDialog._next_id)
+        self.runtime_id = runtime_id
 
     def dialog_titled(self, title: str) -> FakeDialog:
-        raise DialogNotFound(f"no window titled {title!r} inside {self.title!r}")
+        if title not in self._dialogs:
+            raise DialogNotFound(f"no window titled {title!r} inside {self.title!r}")
+        return self._dialogs[title]
+
+    def has_window(self, runtime_id: tuple[int, ...]) -> bool:
+        return any(dialog.runtime_id == runtime_id for dialog in self._dialogs.values())
 
     def walk(self, limits: DumpLimits) -> Walk:
         return Walk(nodes=(_the_window_control(self.title), *self._controls))
@@ -242,14 +260,23 @@ class FakeWindow:
         self, title: str = "Fixture", *, dialogs: Sequence[FakeDialog] = ()
     ) -> None:
         self.title = title
+        self.runtime_id: tuple[int, ...] = (42, 1)
         self.closes = 0
         self.dialogs_looked_up: list[str] = []
+        self.window_checks: list[tuple[int, ...]] = []
         self.limits_walked_with: list[DumpLimits] = []
         self._dialogs = {dialog.title: dialog for dialog in dialogs}
 
     def dialog_titled(self, title: str) -> FakeDialog:
         self.dialogs_looked_up.append(title)
         return self._whatever_is_open(title)
+
+    def has_window(self, runtime_id: tuple[int, ...]) -> bool:
+        self.window_checks.append(runtime_id)
+        return any(dialog.runtime_id == runtime_id for dialog in self._dialogs.values())
+
+    def replace_dialog(self, dialog: FakeDialog) -> None:
+        self._dialogs[dialog.title] = dialog
 
     def walk(self, limits: DumpLimits) -> Walk:
         self.limits_walked_with.append(limits)
@@ -315,7 +342,7 @@ class WindowWhoseDialogOpensOnAttempt(FakeWindow):
 
 
 class WindowWhoseDialogClosesOnAttempt(FakeWindow):
-    """Test double: a window whose dialog is gone from the Nth look onwards.
+    """Test double: a window whose dialog is gone from the Nth check onwards.
 
     A dialog is destroyed on the same message pump that opened it, so it
     outlives the click that dismissed it by exactly as long as the application
@@ -326,10 +353,11 @@ class WindowWhoseDialogClosesOnAttempt(FakeWindow):
         super().__init__(dialogs=[dialog])
         self._closes_on_attempt = closes_on_attempt
 
-    def _whatever_is_open(self, title: str) -> FakeDialog:
-        if len(self.dialogs_looked_up) >= self._closes_on_attempt:
-            raise DialogNotFound(f"no window titled {title!r} inside {self.title!r}")
-        return super()._whatever_is_open(title)
+    def has_window(self, runtime_id: tuple[int, ...]) -> bool:
+        self.window_checks.append(runtime_id)
+        if len(self.window_checks) >= self._closes_on_attempt:
+            return False
+        return any(dialog.runtime_id == runtime_id for dialog in self._dialogs.values())
 
 
 class FakeProcess:
@@ -1311,9 +1339,9 @@ def test_waiting_for_a_dialog_to_close_returns_once_the_application_has_dismisse
     # Then it kept looking until the window went away, rather than believing the
     # click that dismissed it, the dialog outlives that click by however long
     # the application takes to notice
-    assert len(window.dialogs_looked_up) == 3, (
+    assert len(window.window_checks) == 3, (
         f"a dialog still closing must be waited out, not failed on after "
-        f"{len(window.dialogs_looked_up)} look(s)"
+        f"{len(window.window_checks)} check(s)"
     )
 
 
@@ -1532,3 +1560,52 @@ def test_is_checked_reports_deadline_when_read_keeps_failing() -> None:
         element.is_checked()
 
     assert "2.0s" in str(miss.value)
+
+
+def test_dialog_exposes_its_title_property() -> None:
+    window = FakeWindow(dialogs=[FakeDialog(SETTINGS, ChainThatNeverFinds())])
+    settings = _app_whose_window_is(window).dialog(SETTINGS)
+
+    assert settings.title == SETTINGS
+
+
+def test_dialog_wait_closed_returns_when_a_new_dialog_reuses_the_same_caption() -> None:
+    first = FakeDialog(SETTINGS, ChainThatNeverFinds(), runtime_id=(42, 1001))
+    second = FakeDialog(SETTINGS, ChainThatNeverFinds(), runtime_id=(42, 2002))
+    window = FakeWindow(dialogs=[first])
+    app = _app_whose_window_is(
+        window,
+        RetryPolicy(timeout=0.0, interval=0.0),
+        clock=TickingClock(step=0.5),
+        sleep=lambda _seconds: None,
+    )
+    step_one = app.dialog(SETTINGS)
+
+    window.replace_dialog(second)
+
+    step_one.wait_closed()
+    assert window.window_checks == [(42, 1001)]
+
+
+def test_a_dialog_can_address_and_dump_a_nested_child_dialog() -> None:
+    ok_button = RecordingControl()
+    browse = FakeDialog(
+        "Browse",
+        ChainThatFinds(ok_button),
+        controls=(_a_button("OK"),),
+    )
+    settings = FakeDialog(SETTINGS, ChainThatNeverFinds(), dialogs=[browse])
+    window = WindowWithControls(_a_button(NEW_TASK), dialogs=[settings])
+    app = _app_whose_window_is(window)
+
+    outer = app.dialog(SETTINGS)
+    assert outer.has_dialog("Browse") is True
+    assert outer.has_dialog("Missing", timeout=0.0) is False
+
+    nested = outer.dialog("Browse")
+    assert nested.title == "Browse"
+    nested.button("OK").click()
+    assert ok_button.clicks == 1
+    assert nested.dump().queries == (
+        'app.dialog("Settings").dialog("Browse").button("OK")',
+    )

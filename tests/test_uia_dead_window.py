@@ -15,6 +15,7 @@ from comtypes import COMError
 from pytest_uia.adapters.uia import (
     UiaElement,
     UiaWindow,
+    _is_window_with_runtime_id,
     _named_as,
     _owned_and_on_screen,
     _titled_and_on_screen,
@@ -88,6 +89,12 @@ class DeadControl:
         raise _the_provider_is_gone()
 
     def SendKeys(self, text: str, charMode: bool = True) -> None:
+        raise _the_provider_is_gone()
+
+    def GetRuntimeId(self) -> list[int]:
+        raise _the_provider_is_gone()
+
+    def GetFirstChildControl(self) -> object:
         raise _the_provider_is_gone()
 
 
@@ -213,3 +220,47 @@ def test_titled_window_predicate_ignores_offscreen_windows() -> None:
     assert predicate(LiveWindowStub(name="Fixture", pid=10, offscreen=False), 1) is True
     assert predicate(LiveWindowStub(name="Fixture", pid=10, offscreen=True), 1) is False
     assert predicate(LiveWindowStub(name="Other", pid=10, offscreen=False), 1) is False
+
+
+class RuntimeIdStub:
+    """Test double: a control reporting a fixed ControlType and UIA RuntimeId."""
+
+    def __init__(self, runtime_id: list[int], control_type: int) -> None:
+        self._runtime_id = runtime_id
+        self.ControlType = control_type
+
+    def GetRuntimeId(self) -> list[int]:
+        return list(self._runtime_id)
+
+
+def test_runtime_id_predicate_matches_exact_window_id_and_skips_dead_controls() -> None:
+    import uiautomation as auto
+
+    window_type = auto.ControlType.WindowControl
+    button_type = auto.ControlType.ButtonControl
+
+    assert (
+        _is_window_with_runtime_id(RuntimeIdStub([42, 1001], window_type), (42, 1001))
+        is True
+    )
+    assert (
+        _is_window_with_runtime_id(RuntimeIdStub([42, 1001], button_type), (42, 1001))
+        is False
+    )
+    assert (
+        _is_window_with_runtime_id(RuntimeIdStub([42, 2002], window_type), (42, 1001))
+        is False
+    )
+    assert _is_window_with_runtime_id(DeadControl(), (42, 1001)) is False
+
+
+def test_dead_window_runtime_id_raises_window_not_found_and_has_window_is_false() -> (
+    None
+):
+    window = UiaWindow(DeadControl())
+
+    with pytest.raises(WindowNotFound):
+        _ = window.runtime_id
+
+    assert window.has_window(()) is False
+    assert window.has_window((42, 1001)) is False

@@ -25,7 +25,12 @@ import pytest
 import uiautomation as auto
 from comtypes import COMError
 
-from pytest_uia.adapters.uia import UiaWindow, visible_top_level_titles
+from pytest_uia.adapters.uia import (
+    AlwaysTrustProviders,
+    NeverTrustProviders,
+    UiaWindow,
+    visible_top_level_titles,
+)
 from pytest_uia.domain.errors import WindowNotFound
 from pytest_uia.domain.query import Role
 from pytest_uia.domain.tree import DumpLimits, WalkEnded
@@ -67,10 +72,14 @@ class FakeControl:
         self.FrameworkId = framework
         self.ProviderDescription = provider
         self.IsOffscreen = offscreen
+        self._runtime_id = [42, id(self) & 0xFFFF]
         self._children = list(children)
         self._next: FakeControl | None = None
         for older, younger in zip(self._children, self._children[1:]):
             older._next = younger
+
+    def GetRuntimeId(self) -> list[int]:
+        return list(self._runtime_id)
 
     def GetFirstChildControl(self) -> FakeControl | None:
         return self._children[0] if self._children else None
@@ -514,3 +523,49 @@ def test_visible_top_level_titles_skips_a_closing_desktop_window() -> None:
         "Untitled - Notepad",
         WINFORMS_FIXTURE,
     )
+
+
+def test_uia_window_walk_respects_custom_provider_trust_mode() -> None:
+    proxied = FakeControl(
+        "ButtonControl",
+        NEW_TASK,
+        auto.ControlType.ButtonControl,
+        framework="Win32",
+        provider="Microsoft: MSAA Proxy",
+    )
+    winforms = FakeControl(
+        "ButtonControl",
+        "Save",
+        auto.ControlType.ButtonControl,
+        framework="WinForm",
+        provider="Microsoft: MSAA Proxy",
+    )
+    window = _a_window(proxied, winforms)
+
+    always_walk = UiaWindow(window, trust=AlwaysTrustProviders()).walk(DumpLimits())
+    never_walk = UiaWindow(window, trust=NeverTrustProviders()).walk(DumpLimits())
+
+    assert [node.driven_by_the_mouse for node in always_walk.nodes[1:]] == [
+        False,
+        False,
+    ]
+    assert [node.driven_by_the_mouse for node in never_walk.nodes[1:]] == [True, True]
+
+
+def test_uia_window_exposes_runtime_id_as_tuple() -> None:
+    window = _a_window()
+    window._runtime_id = [42, 9876]
+
+    assert UiaWindow(window).runtime_id == (42, 9876)
+
+
+def test_uia_window_has_window_matches_child_runtime_id_and_skips_dying_siblings() -> (
+    None
+):
+    dialog = FakeControl("WindowControl", "Settings", auto.ControlType.WindowControl)
+    dialog._runtime_id = [42, 1001]
+    window = _a_window(ControlWhosePropertiesDied(), dialog)
+    uia_window = UiaWindow(window)
+
+    assert uia_window.has_window((42, 1001)) is True
+    assert uia_window.has_window((42, 2002)) is False

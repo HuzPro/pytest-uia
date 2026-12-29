@@ -18,7 +18,13 @@ import pytest
 import uiautomation as auto
 from comtypes import COMError
 
-from pytest_uia.adapters.uia import UiaElement
+from pytest_uia.adapters.uia import (
+    AlwaysTrustProviders,
+    NeverTrustProviders,
+    RealProvidersOnly,
+    UiaElement,
+    provider_trust_for,
+)
 from pytest_uia.domain.errors import InputRefused, StillOffscreen
 
 pytestmark = pytest.mark.skipif(
@@ -878,3 +884,52 @@ def test_scroll_into_view_reports_refusal_when_the_pattern_raises_com_error() ->
     reason = str(failure.value)
     assert "refused" in reason
     assert "accepted" not in reason
+
+
+def test_provider_trust_for_maps_all_three_modes_and_rejects_unknown_ones() -> None:
+    assert isinstance(provider_trust_for("auto"), RealProvidersOnly)
+    assert isinstance(provider_trust_for("always"), AlwaysTrustProviders)
+    assert isinstance(provider_trust_for("never"), NeverTrustProviders)
+    with pytest.raises(ValueError, match="unknown trust_invoke mode"):
+        provider_trust_for("sometimes")
+
+
+def test_always_trust_invokes_proxied_controls_without_the_mouse() -> None:
+    control = ProxiedControl()
+    pointer = RecordingPointer()
+    element = UiaElement(
+        control,
+        RecordingWindow(),
+        pointer=pointer,
+        trust=AlwaysTrustProviders(),
+    )
+
+    element.click()
+
+    assert control.invocations == 1
+    assert pointer.clicks == []
+
+
+def test_never_trust_clicks_winforms_controls_with_the_mouse_instead_of_invoking() -> (
+    None
+):
+    control = WinFormsControl()
+    pointer = RecordingPointer()
+    element = UiaElement(
+        control,
+        RecordingWindow(),
+        pointer=pointer,
+        trust=NeverTrustProviders(),
+    )
+
+    element.click()
+
+    assert control.invocations == 0
+    assert pointer.clicks == [_ITS_CENTRE]
+
+
+def test_contents_locator_preserves_provider_trust_rule() -> None:
+    trust = NeverTrustProviders()
+    element = UiaElement(PatternlessControl(), RecordingWindow(), trust=trust)
+
+    assert element.contents()._trust is trust
