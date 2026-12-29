@@ -30,6 +30,8 @@ class StubbornProcess:
     def __init__(self) -> None:
         self.pid = _UNRESPONSIVE_PID
         self._exited = False
+        self.terminate_calls = 0
+        self.kill_calls = 0
 
     def poll(self) -> int | None:
         return 0 if self._exited else None
@@ -40,13 +42,21 @@ class StubbornProcess:
         return 0
 
     def terminate(self) -> None:
-        pass
+        self.terminate_calls += 1
 
     def kill(self) -> None:
-        pass
+        self.kill_calls += 1
 
     def give_up_the_ghost(self) -> None:
         self._exited = True
+
+
+class ExitingOnTerminateProcess(StubbornProcess):
+    """Test double: a shim process that exits immediately on terminate()."""
+
+    def terminate(self) -> None:
+        super().terminate()
+        self.give_up_the_ghost()
 
 
 def test_launch_starts_a_process_that_terminate_reliably_kills() -> None:
@@ -62,6 +72,61 @@ def test_launch_starts_a_process_that_terminate_reliably_kills() -> None:
     assert not process.is_running(), f"pid {process.pid} outlived terminate()"
 
 
+def test_terminate_short_circuits_when_process_and_descendants_already_exited() -> None:
+    finished = StubbornProcess()
+    finished.give_up_the_ghost()
+    killed_trees: list[int] = []
+    process = AppProcess(
+        finished,
+        force_kill_tree=killed_trees.append,
+        descendants_of=lambda _pid: frozenset(),
+    )
+
+    process.terminate(grace_seconds=0.0)
+
+    assert finished.terminate_calls == 0
+    assert finished.kill_calls == 0
+    assert killed_trees == []
+
+
+def test_terminate_kills_surviving_descendants_even_after_launcher_shim_exited() -> (
+    None
+):
+    shim = StubbornProcess()
+    shim.give_up_the_ghost()
+    killed_trees: list[int] = []
+    process = AppProcess(
+        shim,
+        force_kill_tree=killed_trees.append,
+        descendants_of=lambda _pid: frozenset({9001, 9002}),
+    )
+
+    process.terminate(grace_seconds=0.0)
+
+    assert shim.terminate_calls == 0
+    assert killed_trees == [9001, 9002]
+
+
+def test_terminate_kills_snapshotted_descendants_after_parent_exits_on_rung_one() -> (
+    None
+):
+    # A venv python.exe shim exits on Popen.terminate() while its child GUI
+    # process stays alive; snapshotting before rung 1 ensures the child dies too.
+    shim = ExitingOnTerminateProcess()
+    killed_trees: list[int] = []
+    snapshots = iter([frozenset({7777}), frozenset()])
+    process = AppProcess(
+        shim,
+        force_kill_tree=killed_trees.append,
+        descendants_of=lambda _pid: next(snapshots, frozenset()),
+    )
+
+    process.terminate(grace_seconds=0.0)
+
+    assert shim.terminate_calls == 1
+    assert killed_trees == [7777]
+
+
 def test_terminate_escalates_to_a_forced_tree_kill_when_the_process_ignores_it() -> (
     None
 ):
@@ -73,7 +138,11 @@ def test_terminate_escalates_to_a_forced_tree_kill_when_the_process_ignores_it()
         killed_trees.append(pid)
         stubborn.give_up_the_ghost()
 
-    process = AppProcess(stubborn, force_kill_tree=kill_tree)
+    process = AppProcess(
+        stubborn,
+        force_kill_tree=kill_tree,
+        descendants_of=lambda _pid: frozenset(),
+    )
 
     # When it is asked to terminate, with no patience at all
     process.terminate(grace_seconds=0.0)
@@ -88,7 +157,11 @@ def test_terminate_escalates_to_a_forced_tree_kill_when_the_process_ignores_it()
 def test_terminate_says_so_when_the_last_resort_leaves_the_process_alive() -> None:
     # Given a process that survives even a forced kill of its whole tree
     immortal = StubbornProcess()
-    process = AppProcess(immortal, force_kill_tree=lambda _pid: None)
+    process = AppProcess(
+        immortal,
+        force_kill_tree=lambda _pid: None,
+        descendants_of=lambda _pid: frozenset(),
+    )
 
     # When it is asked to terminate
     with pytest.raises(ProcessStillRunning) as wedged:

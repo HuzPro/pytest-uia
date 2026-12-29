@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from contextlib import suppress
 from dataclasses import replace
 from typing import Protocol, TypeVar
 
@@ -29,6 +28,7 @@ from pytest_uia.domain.tree import DEFAULT_LIMITS, DumpLimits, Walk
 from pytest_uia.domain.waiting import RetryPolicy, poll
 
 DEFAULT_POLICY = RetryPolicy()
+_POLITE_CLOSE_GRACE_SECONDS = 1.0
 
 T = TypeVar("T")
 
@@ -248,7 +248,9 @@ class UIElement(ElementQueries):
         self._within_the_implicit_wait(lambda: self._one_that_matches().type_text(text))
 
     def read_text(self) -> str:
-        return self._resolve().read_text()
+        return self._within_the_implicit_wait(
+            lambda: self._one_that_matches().read_text()
+        )
 
     def is_checked(self) -> bool:
         """Whether a checkbox or radio button is currently on.
@@ -256,7 +258,9 @@ class UIElement(ElementQueries):
         A read, so it is never gated on provider trust: only *actions* are
         guesses about a control the MSAA proxy cannot really reach.
         """
-        return self._resolve().is_checked()
+        return self._within_the_implicit_wait(
+            lambda: self._one_that_matches().is_checked()
+        )
 
     def exists(self, *, timeout: float | None = None) -> bool:
         """Answer instead of raising, so a test can assert either way."""
@@ -339,7 +343,7 @@ class UIElement(ElementQueries):
             # The adapter knows who is in the way; only this knows how long the
             # test was willing to wait for them, and both belong in the report.
             raise InputRefused(
-                f"synthetic mouse input was refused for {policy.timeout}s; {refusal}"
+                f"desktop input was refused for {policy.timeout}s; {refusal}"
             ) from refusal
         except ElementNotFound as miss:
             # Same bargain, and the symmetry matters: without the deadline, a
@@ -391,6 +395,8 @@ class RunningProcess(Protocol):
     @property
     def pid(self) -> int: ...
 
+    def wait_for_exit(self, timeout_seconds: float) -> bool: ...
+
     def terminate(self) -> None: ...
 
 
@@ -410,6 +416,8 @@ class ElementSource(ElementQueries):
         *,
         tree: WindowTree,
         inside_the_dialog: str = "",
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._locator = locator
         self._policy = policy
@@ -417,6 +425,8 @@ class ElementSource(ElementQueries):
         # The caption, not a rendered call: how a scope is spelled is the
         # domain's business, and this layer has no quoting rules of its own.
         self._inside_the_dialog = inside_the_dialog
+        self._clock = clock
+        self._sleep = sleep
 
     def dump(self, *, limits: DumpLimits = DEFAULT_LIMITS) -> Dump:
         """Every control in this window, and the query that would find each one.
@@ -436,6 +446,8 @@ class ElementSource(ElementQueries):
             Query(role=role, name=name),
             self._locator,
             waiting_at_most(self._policy, timeout),
+            clock=self._clock,
+            sleep=self._sleep,
         )
 
 
@@ -453,8 +465,10 @@ class App(ElementSource):
         window: Window,
         process: RunningProcess,
         policy: RetryPolicy = DEFAULT_POLICY,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        super().__init__(locator, policy, tree=window)
+        super().__init__(locator, policy, tree=window, clock=clock, sleep=sleep)
         self._window = window
         self._process = process
 
@@ -482,6 +496,8 @@ class App(ElementSource):
             # dump has to cover exactly the subtree its own queries search.
             tree=dialog_window,
             policy=self._policy,
+            clock=self._clock,
+            sleep=self._sleep,
         )
 
     def has_dialog(self, title: str, *, timeout: float | None = None) -> bool:
@@ -502,7 +518,8 @@ class App(ElementSource):
 
     def close(self) -> None:
         """Ask the app to go away, then make sure it did."""
-        self._ask_the_window_to_close()
+        if self._ask_the_window_to_close():
+            self._process.wait_for_exit(_POLITE_CLOSE_GRACE_SECONDS)
         self._process.terminate()
 
     def _child_window_titled(self, title: str, policy: RetryPolicy) -> Window:
@@ -511,6 +528,8 @@ class App(ElementSource):
                 lambda: self._window.dialog_titled(title),
                 policy,
                 retry_on=DialogNotFound,
+                clock=self._clock,
+                sleep=self._sleep,
             )
         except DialogNotFound as never_opened:
             # The window that was searched knows where it looked; only this
@@ -521,12 +540,15 @@ class App(ElementSource):
                 f"{never_opened}"
             ) from never_opened
 
-    def _ask_the_window_to_close(self) -> None:
+    def _ask_the_window_to_close(self) -> bool:
         # Best effort by design, and deliberately blind to what went wrong. A
         # window whose provider has already died raises here, and that is
         # precisely the run where the process behind it most needs killing.
-        with suppress(Exception):
+        try:
             self._window.close()
+        except Exception:  # noqa: BLE001
+            return False
+        return True
 
 
 class Dialog(ElementSource):
@@ -545,8 +567,17 @@ class Dialog(ElementSource):
         opened_over: Window,
         tree: WindowTree,
         policy: RetryPolicy = DEFAULT_POLICY,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
-        super().__init__(locator, policy, tree=tree, inside_the_dialog=title)
+        super().__init__(
+            locator,
+            policy,
+            tree=tree,
+            inside_the_dialog=title,
+            clock=clock,
+            sleep=sleep,
+        )
         self._title = title
         self._opened_over = opened_over
 
@@ -554,7 +585,13 @@ class Dialog(ElementSource):
         """Block until the application has taken this dialog off screen."""
         policy = waiting_at_most(self._policy, timeout)
         try:
-            poll(self._no_longer_on_screen, policy, retry_on=DialogStillOpen)
+            poll(
+                self._no_longer_on_screen,
+                policy,
+                retry_on=DialogStillOpen,
+                clock=self._clock,
+                sleep=self._sleep,
+            )
         except DialogStillOpen as lingering:
             raise DialogStillOpen(f"{lingering} after {policy.timeout}s") from lingering
 

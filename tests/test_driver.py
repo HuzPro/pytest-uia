@@ -338,6 +338,11 @@ class FakeProcess:
     def __init__(self) -> None:
         self.pid = 4242
         self.terminations = 0
+        self.exit_waits: list[float] = []
+
+    def wait_for_exit(self, timeout_seconds: float) -> bool:
+        self.exit_waits.append(timeout_seconds)
+        return False
 
     def terminate(self) -> None:
         self.terminations += 1
@@ -360,16 +365,42 @@ class TickingClock:
 
 
 def _app_looking_things_up_in(
-    chain: object, policy: RetryPolicy = _DEFAULT_WAIT
+    chain: object,
+    policy: RetryPolicy = _DEFAULT_WAIT,
+    *,
+    clock: object = None,
+    sleep: object = None,
 ) -> App:
     """An app whose window and process are stand-ins: these specs only search."""
-    return App(chain, window=FakeWindow(), process=FakeProcess(), policy=policy)
-
-
-def _app_whose_window_is(window: FakeWindow, policy: RetryPolicy = _NO_PAUSE) -> App:
-    """An app that can find nothing itself, so only a dialog's search can answer."""
+    kwargs: dict[str, object] = {}
+    if clock is not None:
+        kwargs["clock"] = clock
+    if sleep is not None:
+        kwargs["sleep"] = sleep
     return App(
-        ChainThatNeverFinds(), window=window, process=FakeProcess(), policy=policy
+        chain, window=FakeWindow(), process=FakeProcess(), policy=policy, **kwargs
+    )
+
+
+def _app_whose_window_is(
+    window: FakeWindow,
+    policy: RetryPolicy = _NO_PAUSE,
+    *,
+    clock: object = None,
+    sleep: object = None,
+) -> App:
+    """An app that can find nothing itself, so only a dialog's search can answer."""
+    kwargs: dict[str, object] = {}
+    if clock is not None:
+        kwargs["clock"] = clock
+    if sleep is not None:
+        kwargs["sleep"] = sleep
+    return App(
+        ChainThatNeverFinds(),
+        window=window,
+        process=FakeProcess(),
+        policy=policy,
+        **kwargs,
     )
 
 
@@ -483,7 +514,10 @@ def test_a_row_that_never_gains_pixels_reports_how_long_it_was_given() -> None:
     # Given a row that stays offscreen whatever anyone does
     control = ControlThatNeverGainsPixels()
     app = _app_looking_things_up_in(
-        ChainThatFinds(control), policy=RetryPolicy(timeout=0.05, interval=0.0)
+        ChainThatFinds(control),
+        policy=RetryPolicy(timeout=0.05, interval=0.0),
+        clock=TickingClock(step=0.05),
+        sleep=lambda _seconds: None,
     )
 
     # When the test scrolls it into view
@@ -765,7 +799,7 @@ def test_a_click_refused_for_the_whole_wait_blames_the_desktop_not_the_element()
     # Then the failure says how long it kept trying and who was in the way,
     # instead of reporting a missing element that was on screen the whole time
     reason = str(refusal.value)
-    assert "synthetic mouse input was refused for 2.0s" in reason, (
+    assert "desktop input was refused for 2.0s" in reason, (
         f"the reader has to be told this was the desktop refusing, and for how "
         f"long: {reason}"
     )
@@ -1128,9 +1162,13 @@ def test_closing_an_app_asks_its_window_first_and_then_ends_the_process() -> Non
     # When the test closes it
     app.close()
 
-    # Then it was asked to shut itself down, and then made sure of
+    # Then it was asked to shut itself down, given a brief grace wait to exit
+    # cleanly, and then made sure of
     assert window.closes == 1, (
         "an app that closes its own window runs whatever it runs on the way out"
+    )
+    assert len(process.exit_waits) == 1 and process.exit_waits[0] > 0, (
+        "polite WindowPattern.Close needs a short grace wait before termination"
     )
     assert process.terminations == 1, (
         "asking politely is not enough: a wedged app still has to be ended"
@@ -1149,7 +1187,9 @@ def test_closing_an_app_whose_window_has_already_died_still_ends_the_process() -
     # When teardown closes it
     app.close()
 
-    # Then the dead window did not stop the process from being ended
+    # Then the dead window did not stop the process from being ended, and did
+    # not waste a polite grace wait on a close call that already raised
+    assert process.exit_waits == []
     assert process.terminations == 1, (
         "a failure on the polite path is exactly when the forceful one matters"
     )
@@ -1215,7 +1255,12 @@ def test_a_dialog_that_never_opens_says_which_one_and_how_long_it_was_waited_for
 ):
     # Given a window that never shows the dialog a test is expecting
     window = FakeWindow("pytest-uia Tk Fixture")
-    app = _app_whose_window_is(window, RetryPolicy(timeout=2.0, interval=0.0))
+    app = _app_whose_window_is(
+        window,
+        RetryPolicy(timeout=2.0, interval=0.0),
+        clock=TickingClock(step=0.5),
+        sleep=lambda _seconds: None,
+    )
 
     # When the test addresses it
     with pytest.raises(DialogNotFound) as never_opened:
@@ -1279,7 +1324,12 @@ def test_a_dialog_that_never_closes_says_which_one_and_how_long_it_was_waited_fo
     window = FakeWindow(
         "pytest-uia Tk Fixture", dialogs=[FakeDialog(SETTINGS, ChainThatNeverFinds())]
     )
-    app = _app_whose_window_is(window, RetryPolicy(timeout=2.0, interval=0.0))
+    app = _app_whose_window_is(
+        window,
+        RetryPolicy(timeout=2.0, interval=0.0),
+        clock=TickingClock(step=0.5),
+        sleep=lambda _seconds: None,
+    )
     settings = app.dialog(SETTINGS)
 
     # When the test waits for it to go away
@@ -1399,3 +1449,86 @@ def test_asking_about_a_dialog_that_is_open_says_so() -> None:
 
     # Then the answer is yes, so the question is worth asking in both directions
     assert up is True, "a dialog that is plainly on screen was reported absent"
+
+
+class TransientReadControl(RecordingControl):
+    """Test double: a control that disappears mid-read until attempt N."""
+
+    def __init__(self, succeeds_on_attempt: int) -> None:
+        super().__init__()
+        self._succeeds_on_attempt = succeeds_on_attempt
+        self.read_attempts = 0
+        self.check_attempts = 0
+        self.checked = True
+
+    def read_text(self) -> str:
+        self.read_attempts += 1
+        if self.read_attempts < self._succeeds_on_attempt:
+            raise ElementNotFound("control repainted between resolve and read")
+        return "settled"
+
+    def is_checked(self) -> bool:
+        self.check_attempts += 1
+        if self.check_attempts < self._succeeds_on_attempt:
+            raise ElementNotFound("control repainted between resolve and read")
+        return self.checked
+
+
+def test_read_text_retries_transient_element_not_found_within_implicit_wait() -> None:
+    control = TransientReadControl(succeeds_on_attempt=3)
+    element = UIElement(
+        NEW_TASK_BUTTON,
+        ChainThatFinds(control),
+        RetryPolicy(timeout=2.0, interval=0.0),
+        clock=TickingClock(step=0.5),
+        sleep=lambda _seconds: None,
+    )
+
+    assert element.read_text() == "settled"
+    assert control.read_attempts == 3
+
+
+def test_read_text_reports_deadline_when_read_keeps_failing() -> None:
+    control = TransientReadControl(succeeds_on_attempt=_NEVER)
+    element = UIElement(
+        NEW_TASK_BUTTON,
+        ChainThatFinds(control),
+        RetryPolicy(timeout=2.0, interval=0.0),
+        clock=TickingClock(step=0.5),
+        sleep=lambda _seconds: None,
+    )
+
+    with pytest.raises(ElementNotFound) as miss:
+        element.read_text()
+
+    assert "2.0s" in str(miss.value)
+
+
+def test_is_checked_retries_transient_element_not_found_within_implicit_wait() -> None:
+    control = TransientReadControl(succeeds_on_attempt=3)
+    element = UIElement(
+        Query(role=Role.CHECKBOX, name="Notify me"),
+        ChainThatFinds(control),
+        RetryPolicy(timeout=2.0, interval=0.0),
+        clock=TickingClock(step=0.5),
+        sleep=lambda _seconds: None,
+    )
+
+    assert element.is_checked() is True
+    assert control.check_attempts == 3
+
+
+def test_is_checked_reports_deadline_when_read_keeps_failing() -> None:
+    control = TransientReadControl(succeeds_on_attempt=_NEVER)
+    element = UIElement(
+        Query(role=Role.CHECKBOX, name="Notify me"),
+        ChainThatFinds(control),
+        RetryPolicy(timeout=2.0, interval=0.0),
+        clock=TickingClock(step=0.5),
+        sleep=lambda _seconds: None,
+    )
+
+    with pytest.raises(ElementNotFound) as miss:
+        element.is_checked()
+
+    assert "2.0s" in str(miss.value)

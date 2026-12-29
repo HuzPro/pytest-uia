@@ -8,6 +8,7 @@ what it waits for before handing an app over, and what it guarantees to kill.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 
 import pytest
 
@@ -59,6 +60,9 @@ class FakeProcess:
 
     def exit_code(self) -> int | None:
         return self._exited_with
+
+    def wait_for_exit(self, timeout_seconds: float) -> bool:
+        return False
 
     def refuse_to_die(self) -> None:
         self._unkillable = True
@@ -126,11 +130,15 @@ class RecordingLauncher:
 
     def __init__(self, *, exits_with: int | None = None) -> None:
         self.commands: list[Sequence[str]] = []
+        self.cwds: list[Path | None] = []
         self.started: list[FakeProcess] = []
         self._exits_with = exits_with
 
-    def __call__(self, command: Sequence[str]) -> FakeProcess:
+    def __call__(
+        self, command: Sequence[str], *, cwd: Path | None = None
+    ) -> FakeProcess:
         self.commands.append(command)
+        self.cwds.append(cwd)
         process = FakeProcess(
             _FIRST_PID + len(self.started), exited_with=self._exits_with
         )
@@ -310,3 +318,42 @@ def test_shutdown_leaves_a_window_the_session_only_attached_to_alone() -> None:
         "closing what a test merely looked at would shut down the developer's "
         "own applications between runs"
     )
+
+
+def test_launch_passes_cwd_through_to_process_starter(tmp_path: Path) -> None:
+    desktop = DesktopPaintingLate(shows_window_on_attempt=1)
+    launcher = RecordingLauncher()
+    session = GuiSession(desktop=desktop, start_process=launcher, policy=_NO_PAUSE)
+
+    session.launch(WINFORMS_COMMAND, cwd=tmp_path)
+
+    assert launcher.cwds == [tmp_path]
+
+
+def test_launch_window_not_found_message_includes_deadline() -> None:
+    desktop = DesktopShowingNothing()
+    launcher = RecordingLauncher()
+    session = GuiSession(desktop=desktop, start_process=launcher, policy=_NO_PAUSE)
+
+    with pytest.raises(WindowNotFound) as missing:
+        session.launch(WINFORMS_COMMAND, ready_timeout=0.0)
+
+    assert "0.0s" in str(missing.value)
+
+
+class DesktopWithNoTitledWindow:
+    """Test double: a desktop where attach(title=...) never finds a window."""
+
+    def window_titled(self, title: str) -> FakeWindow:
+        raise WindowNotFound(f"no visible top-level window titled {title!r}")
+
+
+def test_attach_window_not_found_message_includes_deadline() -> None:
+    session = GuiSession(desktop=DesktopWithNoTitledWindow(), policy=_NO_PAUSE)
+
+    with pytest.raises(WindowNotFound) as missing:
+        session.attach(title="Missing Window", timeout=0.0)
+
+    reason = str(missing.value)
+    assert "0.0s" in reason
+    assert "Missing Window" in reason
