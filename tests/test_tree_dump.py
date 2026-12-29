@@ -8,11 +8,12 @@ copy-paste query a line carries, or the reason there is not one.
 
 from __future__ import annotations
 
+import ast
 from itertools import takewhile
 
 import pytest
 
-from pytest_uia.domain.dump import dump_of
+from pytest_uia.domain.dump import Dump, dump_of
 from pytest_uia.domain.query import Role
 from pytest_uia.domain.tree import DumpLimits, TreeNode, Walk, WalkEnded
 
@@ -914,3 +915,115 @@ def test_the_dumps_own_words_stay_ascii_while_an_applications_name_passes_throug
     assert ours.isascii(), (
         f"the plugin's own furniture has to survive a cp1252 console: {ours!r}"
     )
+
+
+@pytest.mark.parametrize(
+    "tricky_name",
+    [
+        'Say "hi"',
+        r"C:\data\tasks",
+        "Line 1\nLine 2",
+        'Mixed "quotes"\\path\twith tabs',
+    ],
+)
+def test_control_names_with_special_characters_are_escaped_as_valid_python_literals(
+    tricky_name: str,
+) -> None:
+    walk = _a_walk_of(
+        _a_window(WINFORMS_FIXTURE),
+        _a_control("ButtonControl", tricky_name, role=Role.BUTTON),
+    )
+
+    queries = dump_of(walk).queries
+    assert len(queries) == 1
+    query = queries[0]
+    assert query.startswith("app.button(") and query.endswith(")")
+    literal = query[len("app.button(") : -1]
+    assert ast.literal_eval(literal) == tricky_name
+
+
+def test_empty_dump_renders_cleanly_without_crashing() -> None:
+    empty = Dump(nodes=())
+
+    rendered = str(empty)
+    assert "0 controls" in rendered
+    assert empty.queries == ()
+    assert "0 controls" in empty.with_window_chrome()
+
+
+def test_unreadable_root_preserves_the_header_count_invariant() -> None:
+    walk = _a_walk_of(
+        TreeNode(control_type="", name="", depth=0, readable=False),
+        _a_control("ButtonControl", NEW_TASK, role=Role.BUTTON),
+    )
+
+    rendered = str(dump_of(walk))
+    header = rendered.splitlines()[0]
+    assert header == (
+        "<unreadable> -- 2 controls: 1 addressable, 0 ambiguous, 0 unreachable, 0 chrome"
+    )
+    assert "its provider stopped answering" in rendered
+    assert dump_of(walk).queries == ('app.button("New Task")',)
+
+
+def test_duplicate_child_window_captions_are_marked_ambiguous() -> None:
+    walk = _a_walk_of(
+        _a_window(TK_FIXTURE),
+        _a_control("WindowControl", SETTINGS, depth=1),
+        _a_control("WindowControl", SETTINGS, depth=1),
+    )
+
+    dump = dump_of(walk)
+    rendered = str(dump)
+    assert rendered.count('ambiguous: 2 controls answer app.dialog("Settings")') == 2
+    assert dump.queries == ()
+
+
+def test_nested_dialogs_emit_chained_dialog_queries() -> None:
+    walk = _a_walk_of(
+        _a_window(TK_FIXTURE),
+        _a_control("WindowControl", "A", depth=1),
+        _a_control("WindowControl", "B", depth=2),
+        _a_control("ButtonControl", "OK", depth=3, role=Role.BUTTON),
+    )
+
+    assert dump_of(walk).queries == (
+        'app.dialog("A")',
+        'app.dialog("A").dialog("B")',
+        'app.dialog("A").dialog("B").button("OK")',
+    )
+
+
+def test_dump_taken_through_nested_dialog_prefixes_full_dialog_chain() -> None:
+    walk = _a_walk_of(
+        _a_window("B"),
+        _a_control("ButtonControl", "OK", depth=1, role=Role.BUTTON),
+    )
+
+    assert dump_of(walk, inside_the_dialog=("A", "B")).queries == (
+        'app.dialog("A").dialog("B").button("OK")',
+    )
+
+
+@pytest.mark.parametrize(
+    ("ended", "expected_call"),
+    [
+        (WalkEnded.HIT_THE_NODE_CAP, "dialog.dump(limits=DumpLimits(max_nodes=20))"),
+        (WalkEnded.RAN_OUT_OF_TIME, "dialog.dump(limits=DumpLimits(budget=30.0))"),
+    ],
+)
+def test_truncation_notices_name_dialog_dump_when_dumped_inside_a_dialog(
+    ended: WalkEnded, expected_call: str
+) -> None:
+    walk = Walk(
+        nodes=(
+            _a_window(SETTINGS),
+            _a_control("ButtonControl", CONFIRM, role=Role.BUTTON),
+        ),
+        ended=ended,
+        limits=DumpLimits(max_nodes=2, budget=5.0),
+    )
+
+    rendered = str(dump_of(walk, inside_the_dialog=SETTINGS))
+    assert expected_call in rendered
+    assert "app.dump(" not in rendered
