@@ -22,7 +22,7 @@ from pytest_uia.domain.errors import (
     TextNeverSettled,
 )
 from pytest_uia.domain.locator import Element, Locator, ScopedLocator
-from pytest_uia.domain.name_match import NameMatch
+from pytest_uia.domain.name_match import ById, NameMatch
 from pytest_uia.domain.query import Query, Role
 from pytest_uia.domain.tree import DEFAULT_LIMITS, DumpLimits, Walk
 from pytest_uia.domain.waiting import RetryPolicy, poll
@@ -64,21 +64,23 @@ class ElementQueries:
     """
 
     def button(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.BUTTON, name, timeout)
 
     def textbox(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.TEXTBOX, name, timeout)
 
     def text(
-        self, value: str | NameMatch, *, timeout: float | None = None
+        self, value: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.TEXT, value, timeout)
 
-    def tab(self, name: str | NameMatch, *, timeout: float | None = None) -> UIElement:
+    def tab(
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
+    ) -> UIElement:
         """One tab of a notebook, which `click()` selects.
 
         The control a test reaches before it can reach anything on the page
@@ -92,121 +94,123 @@ class ElementQueries:
     # generated from the role table: these are the whole vocabulary a test
     # author has, and a name an editor cannot complete is a name nobody finds.
     def checkbox(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.CHECKBOX, name, timeout)
 
     def radio(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.RADIO, name, timeout)
 
     def slider(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.SLIDER, name, timeout)
 
     def spinbox(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.SPINBOX, name, timeout)
 
     def combobox(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.COMBOBOX, name, timeout)
 
     def listbox(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
-        """A list. Rows a provider exposes are `list_item`; Tk's are not in the tree."""
+        """A list. Rows a provider exposes are `list_item`."""
         return self._element_for(Role.LISTBOX, name, timeout)
 
-    def tree(self, name: str | NameMatch, *, timeout: float | None = None) -> UIElement:
-        """A tree. Nodes a provider exposes are `tree_item`; Tk's are not in the tree."""
+    def tree(
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
+    ) -> UIElement:
+        """A tree. Nodes a provider exposes are `tree_item`."""
         return self._element_for(Role.TREE, name, timeout)
 
     def progressbar(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.PROGRESSBAR, name, timeout)
 
     def scrollbar(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.SCROLLBAR, name, timeout)
 
     def group(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """A frame or labelled group; the usual scope a row query starts from."""
         return self._element_for(Role.GROUP, name, timeout)
 
     def image(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """A picture or drawing surface. What it *shows* is paint: see the OCR path."""
         return self._element_for(Role.IMAGE, name, timeout)
 
     def split_button(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """A button with a menu attached."""
         return self._element_for(Role.SPLIT_BUTTON, name, timeout)
 
     def separator(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.SEPARATOR, name, timeout)
 
     def thumb(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """A drag handle: a `ttk.Sizegrip`, or the thumb of a scrollbar."""
         return self._element_for(Role.THUMB, name, timeout)
 
     def tab_strip(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """The strip a notebook's tabs sit on. Its tabs are `app.tab(...)`."""
         return self._element_for(Role.TAB_STRIP, name, timeout)
 
     def list_item(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """One row of a list, where the list's provider exposes its rows."""
         return self._element_for(Role.LIST_ITEM, name, timeout)
 
     def tree_item(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """One node of a tree, where the tree's provider exposes its nodes."""
         return self._element_for(Role.TREE_ITEM, name, timeout)
 
     def menu_item(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.MENU_ITEM, name, timeout)
 
     def data_item(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """One cell or row of a data grid."""
         return self._element_for(Role.DATA_ITEM, name, timeout)
 
     def hyperlink(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         return self._element_for(Role.HYPERLINK, name, timeout)
 
     def document(
-        self, name: str | NameMatch, *, timeout: float | None = None
+        self, name: str | NameMatch | ById, *, timeout: float | None = None
     ) -> UIElement:
         """A document surface: what a browser calls its whole web area."""
         return self._element_for(Role.DOCUMENT, name, timeout)
 
     def _element_for(
-        self, role: Role, name: str | NameMatch, timeout: float | None
+        self, role: Role, name: str | NameMatch | ById, timeout: float | None
     ) -> UIElement:
         raise NotImplementedError
 
@@ -317,7 +321,7 @@ class UIElement(ElementQueries):
         return self._locator.find(self._query)
 
     def _element_for(
-        self, role: Role, name: str | NameMatch, timeout: float | None
+        self, role: Role, name: str | NameMatch | ById, timeout: float | None
     ) -> UIElement:
         return UIElement(
             Query(role=role, name=name),
@@ -481,7 +485,7 @@ class ElementSource(ElementQueries):
             ) from never_opened
 
     def _element_for(
-        self, role: Role, name: str | NameMatch, timeout: float | None
+        self, role: Role, name: str | NameMatch | ById, timeout: float | None
     ) -> UIElement:
         return UIElement(
             Query(role=role, name=name),

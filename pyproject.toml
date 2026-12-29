@@ -33,6 +33,7 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Testing",
     "Typing :: Typed",
 ]
@@ -49,7 +50,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["ruff==0.16.*"]
+dev = ["ruff==0.16.*", "mypy>=1.10"]
 # Windows' own OCR engine, reached through the pywinrt projections. `winsdk` is
 # not an option: it has no wheels for 3.13. These base packages do not depend on
 # each other, so every namespace the adapter touches has to be named here.
